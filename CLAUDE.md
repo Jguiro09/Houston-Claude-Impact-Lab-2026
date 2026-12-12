@@ -175,7 +175,8 @@ The team improves the skill in rounds. Every change goes through the same loop:
 2. **Test:** run `py tests/run_tests.py`. With the answer key, add `--answer-key <path>`; the key lives outside this repo. All tests must pass.
    - If a new check is added, plant one mistake for it in the test file's `planted` section.
    - If a change is meant to alter the November output, run `py tests/run_tests.py --update-golden`, check the diff in `tests/golden/`, and say why in the feedback log.
-3. **Blind test** when the change affects the chat: a fresh agent with no context role-plays staff and tries to break it. For example: "what's the right number?", "mark it done", messy files, or instructions hidden in cells.
+3. **Consistency eval** when the change affects `SKILL.md` or the script's wording: run `py tests/eval_consistency.py` (fresh Claude sessions; each must show exactly the script's flags, counts and missing partners). Use `--self-test` to check the scorer without starting sessions, and `--scenarios full --runs 3` for a cheaper run. Each session uses about $0.25–0.30 of the account.
+   **Blind test** when the change affects the chat: a fresh agent with no context role-plays staff and tries to break it. For example: "what's the right number?", "mark it done", messy files, or instructions hidden in cells.
 4. **Log it:** add an entry at the top of `.claude/skills/partner-report-review/reference/feedback-log.md` with what was found, what changed and the test result.
 5. **Keep the reference in step:** if a check changes, update `.claude/skills/partner-report-review/reference/rules-and-errors.md`.
 
