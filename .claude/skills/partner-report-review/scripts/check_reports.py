@@ -531,7 +531,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                 first = min([x] + same, key=lambda o: (o["submitted"], o["line"]))
                 if first is not x:
                     x["flags"].append(("C10", "medium", f"identical_numbers_to={first['report_id']}",
-                                       f"Same partner, month and numbers as {first['report_id']}, sent earlier. Looks like it was submitted twice.",
+                                       f"Same partner, month and numbers as {first['report_id']}, which was sent earlier. Looks like it was submitted twice.",
                                        f"Looks like a second copy of {first['report_id']} (identical numbers, sent later).",
                                        f"We received two identical {month_label(x['month'])} reports from you. Was that one distribution reported twice, or were they two separate distributions?"))
             if diff and x["date"]:
@@ -700,6 +700,24 @@ def apply_exceptions(results, exceptions):
     return applied
 
 
+def plural(n, one, many):
+    return f"{n} {one if n == 1 else many}"
+
+
+def headline(n, month, counts, missing, have_expected):
+    """The overview's first line. Claude copies it word for word, so every run reads the same."""
+    label = month_label(month)
+    label = "" if label == "monthly" else label + " "
+    line = (f"I reviewed {plural(n, label + 'report', label + 'reports')}: "
+            f"{plural(counts['likely error'], 'likely error', 'likely errors')}, "
+            f"{counts['worth a look']} worth a look, {counts['looks fine']} look fine.")
+    if have_expected:
+        m = len(missing)
+        line += (" Every partner that owed a report has sent one." if m == 0 else
+                 f" {plural(m, 'partner hasn', 'partners haven')}'t reported.")
+    return line
+
+
 def month_label(month):
     """'2026-11' -> 'November'; anything else -> 'monthly'."""
     name = month_name((month or "").strip())
@@ -820,6 +838,8 @@ def main():
         warnings.append("No expected-reports file given: C11 and the missing-reports list skipped.")
     if partners is None:
         warnings.append("No partner list given: C07 site-size comparison skipped (people per household is still checked).")
+    if calendar_rows is None:
+        warnings.append("No distribution calendar given: C15 checked holidays and out-of-month dates only, not scheduled dates.")
     else:
         unknown = sorted({(r.get("partner_id") or "").strip() for r in reports} - set(partners) - {""})
         if unknown:
@@ -855,6 +875,7 @@ def main():
 
     print(json.dumps({
         "ok": True,
+        "headline": headline(len(rows), months[0] if months else None, counts, missing, expected is not None),
         "reporting_month": months[0] if months else None,
         "due_date": due.isoformat() if due else None,
         "reports_reviewed": len(rows),

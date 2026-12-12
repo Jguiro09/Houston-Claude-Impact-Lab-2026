@@ -107,7 +107,7 @@ def consistency(tmp):
 
 def golden(tmp, update):
     _, s = run(os.path.join(tmp, "g"))
-    keys = ("likely_error", "worth_a_look", "looks_fine", "cards", "missing_reports", "late_only", "late_and_flagged")
+    keys = ("headline", "likely_error", "worth_a_look", "looks_fine", "cards", "missing_reports", "late_only", "late_and_flagged")
     summary = {k: s.get(k) for k in keys}
     if update:
         os.makedirs(GOLDEN, exist_ok=True)
@@ -237,6 +237,11 @@ def messy(tmp):
 
     code, s = run(os.path.join(m, "o5"), zip_=None, expected=None, partners=None)
     check("reports-only runs and lists skipped checks", code == 0 and len(s.get("warnings", [])) >= 3, s)
+    check("reports-only headline leaves out the missing-partner count (it wasn't checked)",
+          "reported" not in s.get("headline", "x") and s.get("headline", "").startswith("I reviewed 90 November reports:"),
+          s.get("headline"))
+    check("no calendar -> warning says C15 was limited",
+          any("No distribution calendar" in w for w in s.get("warnings", [])), s.get("warnings"))
 
     dec = [dict(r, reporting_month="2026-12", submitted_on="2027-01-02") for r in src[:6]]
     dec[0]["veterans"] = ""
@@ -247,6 +252,15 @@ def messy(tmp):
           q and "December" in q[0]["question_for_partner"] and "November" not in " ".join(r["question_for_partner"] for r in q),
           q[:1])
     check("December file: due date is Jan 3", s.get("due_date") == "2027-01-03", s.get("due_date"))
+    one = [dict(r, reporting_month="2026-12", submitted_on="2027-01-02") for r in src[:1]]
+    write(os.path.join(m, "one.csv"), one)
+    exp1 = os.path.join(m, "exp1.csv")
+    write(exp1, [{"partner_id": one[0]["partner_id"], "report_kind": one[0]["report_kind"], "reports_due": "1"},
+                 {"partner_id": "P-999", "report_kind": "Pantry", "reports_due": "1"}])
+    code, s = run(os.path.join(m, "o6b"), reports=os.path.join(m, "one.csv"), zip_=None, expected=exp1, partners=None)
+    check("headline uses singular forms",
+          s.get("headline", "").startswith("I reviewed 1 December report:") and s["headline"].endswith("1 partner hasn't reported."),
+          s.get("headline"))
 
     ex = os.path.join(m, "exceptions.csv")
     write(ex, [{"partner_id": "P-055", "check": "C06", "value": "77339",

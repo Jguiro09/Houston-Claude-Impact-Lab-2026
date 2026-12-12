@@ -46,8 +46,9 @@ python <skill-folder>/scripts/check_reports.py --reports <reports.csv> [--by-zip
 The script writes three files in that folder: `flagged_reports.csv` (every report), `flagged_errors.csv` (the flagged reports only, numbered #1, #2… in card order) and `partner_questions.md` (draft questions and reminders). Write them where the user can download them. Use the outputs folder if there is one, otherwise the working folder. The script creates the folder if needed.
 
 The script prints a JSON summary. Read all of it before going on:
+- **`headline`:** the first line of the overview, already written. Copy it exactly.
 - **`ok` is false:** stop. Tell the user the `error` in plain words and what to upload or answer. If the file mixes months, ask which month to review, then rerun with `--month YYYY-MM`.
-- **`warnings`:** pass each one on to the user in the summary.
+- **`warnings`:** pass each one on to the user in the summary. If any warning says a check was skipped or limited, never say that every check ran.
 - **`missing_reports`:** partners that owed a report but sent none. This goes in the summary.
 - **`could_not_read`:** rows skipped, with line numbers. These go in the summary too. Never drop them silently.
 - **`late_only` and `late_and_flagged`:** reports that are only late, and reports that are late and also have another problem. Use these for any request about late reports.
@@ -73,8 +74,8 @@ Open `flagged_errors.csv`. Each row is one card, already in order, with these co
 The review happens **in the conversation**. You lay out the errors, and staff look at each one. You don't record decisions. Checking and fixing happen with the partner and in staff's own systems.
 
 **First message: the overview.** Keep it short:
-- One line with the counts from the JSON summary: *"I reviewed <N> <month> reports: <a> likely errors, <b> worth a look, <c> look fine. <d> partners haven't reported."*
-- A table of every row in `flagged_errors.csv`, in file order, using its `#`. The "Problem" column is the first sentence of `whats_wrong`.
+- The `headline` from the JSON summary, **copied exactly**, for example: *"I reviewed 90 November reports: 6 likely errors, 6 worth a look, 78 look fine. 3 partners haven't reported."* Don't reword it ("real errors", "worth checking"), reorder it or add to it. You may bold it.
+- A table of every row in `flagged_errors.csv`, in file order, using its `#`. The "Problem" column is the first sentence of `whats_wrong`, **copied exactly**. Don't reword it, shorten it or add a sentence (such as a guess at the cause). Causes belong on the card.
 
   | # | Report | Partner | Verdict | Problem (one line) |
   |---|---|---|---|---|

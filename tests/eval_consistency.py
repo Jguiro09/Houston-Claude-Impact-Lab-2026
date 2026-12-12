@@ -7,7 +7,8 @@ Claude Code sessions on the November files under a few realistic prompts
 the SAME inputs:
 
   - overview table: report IDs, their order and their # numbers
-  - summary line: reports reviewed, likely errors, worth a look, look fine
+  - summary line: the script's headline word for word, and reports reviewed,
+    likely errors, worth a look, look fine
   - partners that haven't reported (IDs named, or "none"/skipped)
   - the script really ran (a check_reports.py Bash call whose JSON summary
     matches), rather than Claude doing the checks itself
@@ -107,7 +108,9 @@ NUM = r"(\d[\d,]*|" + "|".join(NUM_WORDS) + r")"
 GAP = r"(?:\s+[a-z']+){0,3}?\s+"
 # Each key: patterns tried in order; the first that matches anywhere wins.
 COUNT_RES = {
-    "reports_reviewed": [r"(?:reviewed|checked)(?:\s+(?:all|the|all the))?\s+" + NUM + r"\b", r"\bof the\s+" + NUM + r"\b"],
+    # the number must be followed by "reports" ("checked the four exports" is not a report count)
+    "reports_reviewed": [r"(?:reviewed|checked)(?:\s+(?:all|the|all the))?\s+" + NUM + r"(?:\s+[A-Za-z]+)?\s+reports?\b",
+                         r"\bof the\s+" + NUM + r"\s+reports?\b"],
     "likely_error": [NUM + GAP + r"likely errors?", NUM + r"\s+(?:look|looks|are|seem)\s+like\s+(?:likely\s+)?errors?"],
     "worth_a_look": [NUM + GAP + r"worth a look"],
     "looks_fine": [NUM + GAP + r"looks? fine"],
@@ -360,6 +363,10 @@ def score(text, summary, cards, script_runs):
         if not re.search(rf"\b{more}\s+more\b", text, re.I):
             warnings.append(f"didn't say '{more} more' beyond the first {SHOW_MAX}")
 
+    # the script's ready-made headline should appear word for word (bold/backticks allowed)
+    if summary.get("headline") and norm_text(summary["headline"]) not in norm_text(text):
+        problems.append("headline not copied word for word")
+
     # summary counts, against the script's JSON
     stated = parse_counts(text)
     exp_missing = summary.get("missing_reports") or []
@@ -432,6 +439,7 @@ def self_test():
         "empty answer": ("", False),
         "words for numbers": (ok15.replace("9 likely errors, 8 worth", "nine likely errors, eight worth"), True),
         "'look like likely errors'": (ok15.replace("9 likely errors, 8 worth a look", "9 look like likely errors, 8 are worth a look"), True),
+        "'checked the four exports' isn't a report count": ("I checked the four exports you named.\n\n" + ok15, True),
     }
     bad = 0
     for name, (text, want) in cases.items():

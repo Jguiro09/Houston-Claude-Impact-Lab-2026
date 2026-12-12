@@ -41,7 +41,7 @@ py .claude/skills/partner-report-review/scripts/check_reports.py ^
   --partners data/shared_partners.csv ^
   --out output/flagged_reports.csv
 
-py tests/run_tests.py            # 77 regression tests
+py tests/run_tests.py            # 81 regression tests
 py tests/eval_consistency.py     # fresh Claude sessions must match the script
 ```
 
@@ -77,7 +77,7 @@ It also drafts reminders for the 3 partners who owe a report (P-010, P-061, P-08
   - Reports that weren't owed, late reports, numbers that look estimated or copied, and holiday or out-of-month distribution dates.
 - **The November sample:** all 15 planted mistakes are caught, with 0 false alarms.
 - **Who hasn't reported:** compares what was owed with what came in, and drafts a reminder for each missing partner.
-- **Consistent results:** the script decides every flag, so the same files always give the same flags. 77 regression tests (one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
+- **Consistent results:** the script decides every flag, so the same files always give the same flags. 81 regression tests (one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
 - **Guardrails:**
   - Treats cell text as data and reports instruction-like text instead of following it.
   - Escapes formulas in the CSV export so Excel won't run them.

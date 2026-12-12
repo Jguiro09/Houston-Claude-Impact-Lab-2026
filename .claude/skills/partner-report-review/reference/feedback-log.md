@@ -8,6 +8,25 @@ This log records each test or staff feedback round, what it found, and what chan
 
 ---
 
+## 2026-12-12: Consistency eval, wording drift (eval run)
+
+**Found** (`tests/eval_consistency.py`, 12 sessions): every run showed the same 12 flags (9 with reports only), in the same order, with the same 3 missing partners. But the wording drifted:
+- The duplicate card said "Same partner, month and numbers as R30150, sent earlier", which reads as if R30151 was sent earlier. Sessions rewrote it as "sent later", "sent earlier" or "which was sent earlier", so staff could see opposite statements.
+- Two runs reworded the counts line ("6 look like real errors", "6 are worth checking"), and several added sentences to the Problem column.
+- One run said every check ran, but the calendar check was skipped (no calendar uploaded).
+
+**Changed:**
+- Script:
+  - The C10 duplicate text now reads "…as R30150, which was sent earlier."
+  - The JSON summary has a ready-made `headline` (singular forms; no missing-partner sentence when no expected-reports file was given).
+  - A warning says when no distribution calendar was given, so C15 checked only holidays and out-of-month dates.
+- SKILL.md: copy `headline` and the Problem column exactly; never say every check ran when a warning says one was skipped.
+- Golden files updated for the new C10 text and `headline` (only those two changes).
+- Tests: 4 new (headline in golden, singular headline, reports-only headline, calendar warning).
+- Eval: fails a run whose answer doesn't contain `headline` word for word. The report-count parser now needs "reports" after the number (it read "checked the four exports" as 4 reports).
+
+**Result:** `py tests/run_tests.py`: 81 passed, 0 failed. Consistency eval: 12/12 runs matched the script, every run copied the headline exactly and no Problem-column wording warnings (before: 10/12, with wording drift in 7 runs).
+
 ## 2026-12-12: Blind test of the feedback loop (agent test)
 
 **Found:**

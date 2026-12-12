@@ -182,7 +182,7 @@ The team improves the skill in rounds. Every change goes through the same loop:
 
 **Staff feedback** from real reviews arrives as `feedback_for_the_tool.md` in the export. It goes through the same loop.
 
-**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs. 77 tests, 79 with `--answer-key`. Every check has a planted mistake, so a check that stops working fails the tests.
+**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs. 81 tests, 83 with `--answer-key`. Every check has a planted mistake, so a check that stops working fails the tests.
 
 ## Team
 
