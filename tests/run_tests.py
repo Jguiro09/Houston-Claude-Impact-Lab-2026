@@ -75,6 +75,13 @@ def write(path, data, header=None):
         w.writerows(data)
 
 
+def same_text(a, b):
+    """Exact text match, ignoring only Windows/Unix line endings (git may convert them on checkout)."""
+    def read(p):
+        return open(p, encoding="utf-8", newline="").read().replace("\r\n", "\n")
+    return read(a) == read(b)
+
+
 def by_id(out_dir):
     return {r["report_id"]: r for r in rows(os.path.join(out_dir, "flagged_reports.csv"))}
 
@@ -112,9 +119,9 @@ def golden(tmp, update):
     for k in keys:
         check(f"golden summary: {k}", summary[k] == want[k], f"got {summary[k]}, want {want[k]}")
     check("golden card text (flagged_errors.csv) unchanged",
-          filecmp.cmp(os.path.join(tmp, "g", "flagged_errors.csv"), os.path.join(GOLDEN, "flagged_errors_nov.csv"), shallow=False))
+          same_text(os.path.join(tmp, "g", "flagged_errors.csv"), os.path.join(GOLDEN, "flagged_errors_nov.csv")))
     check("golden partner questions unchanged",
-          filecmp.cmp(os.path.join(tmp, "g", "partner_questions.md"), os.path.join(GOLDEN, "partner_questions_nov.md"), shallow=False))
+          same_text(os.path.join(tmp, "g", "partner_questions.md"), os.path.join(GOLDEN, "partner_questions_nov.md")))
     errs = rows(os.path.join(tmp, "g", "flagged_errors.csv"))
     text = " ".join(r["possible_cause"] + " " + r["whats_wrong"] + " " + r["question_for_partner"] for r in errs)
     for banned in ("exactly 100", "exactly double", "should be", "Did you mean"):
