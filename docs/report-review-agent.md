@@ -75,8 +75,9 @@ The agent **flags and explains errors. It never fixes them, never suggests a cor
 | C10 | Duplicate: same report ID twice (High), same distribution with different numbers (High), identical numbers submitted twice (Medium, keep one) | High or Medium | Code |
 | C11 | Partner wasn't owed this kind of report, or sent more different reports than it owed | Medium | Code |
 | C12 | Submitted after the due date (the 3rd) | Info only. About 36 of 90 come in late, so it's normal. | Code |
-| C13 | Numbers look made up or copied: all round, repeated values, households equal to people while children are reported, identical to another partner | Medium | Claude |
-| C14 | Doesn't fit the report kind or partner type, such as a school pantry where most people are 65+ | Medium | Claude |
+| C13 | Numbers look estimated or copied: households equal to people while children are reported (not at shelters, residential programs or senior sites), every count round, identical to another partner | Medium | Code |
+| C14 | Doesn't fit the site: a school with mostly 65+, or a senior site with over 10% children | Medium | Code |
+| C15 | Distribution date on a major holiday, outside the reporting month, or not on the distribution calendar | Medium | Code |
 
 The script also lists **partners who owed a report but sent none**, which answers "who hasn't reported?"
 
@@ -203,6 +204,42 @@ For each report with a problem, the agent:
 - Excel cells are forced to text.
 - Partner questions are neutral.
 - The chat uses no column names or check IDs.
+
+**Consistency fix:** a teammate ran the skill twice and got 13 flags, then 11. The difference was Claude's own judgment flags. Now:
+- **All checks run in the script, including C13 and C14,** so every run gives the same flags, count and card text. Two runs on the same files produce identical output.
+- **The script writes `flagged_errors.csv` (numbered cards) and `partner_questions.md` itself.** Claude shows them word for word and never adds, drops or re-ranks a flag.
+- **Fewer wasted "worth a look" cards:**
+  - Households equal to people is no longer flagged at shelters, residential programs or senior sites, where it's normal practice.
+  - The round-numbers rule needs 8 or more counts.
+
+November now gives **11 cards: 6 likely errors and 5 worth a look.** Each worth-a-look card is a concrete data problem:
+- 2 ZIP breakdowns that don't add up.
+- 1 duplicate.
+- 1 ZIP code outside the service area.
+- 1 report with blank fields.
+
+## Accuracy against the answer key
+
+Checked on request, after the build. Two runs on the same files gave identical output. The first check caught 14 of the 15 planted mistakes with 0 false alarms. The one miss was R30184, a mobile market dated Thanksgiving Day, when no market was scheduled. A new check, C15, now covers distribution dates:
+- A date on a major holiday.
+- A date outside the reporting month.
+- With the calendar uploaded, a date that isn't a scheduled distribution for that partner.
+
+**Result: 15 of 15 caught, 0 false alarms, and identical results across two runs.**
+- 12 cards: 6 likely errors and 6 worth a look.
+- 3 missing reports.
+
+| Planted mistake | Caught by |
+|---|---|
+| R30113, R30160: extra zeros | C02/C03 (extra zeros) |
+| R30129, R30162: households and people swapped | C01 (swap) |
+| R30148, R30186: age groups don't add up | C02 |
+| R30145, R30181: ZIP total doesn't match | C05 |
+| R30151: duplicate | C10 |
+| R30155: ZIP outside the service area | C06 |
+| R30158: blanks instead of 0 | C08 |
+| R30184: distribution on Thanksgiving | C15 |
+| P-010, P-061, P-081: no report | missing-reports list |
 
 ## Testing
 

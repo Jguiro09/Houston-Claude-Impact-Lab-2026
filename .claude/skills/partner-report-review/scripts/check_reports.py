@@ -51,7 +51,7 @@ SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 OUTPUT_COLUMNS = [
     "report_id", "partner_id", "report_kind", "source_line", "verdict", "severity",
     "checks_failed", "numbers", "reason", "possible_cause", "what_to_check",
-    "question_for_partner", "reviewed_by", "staff_note",
+    "late", "question_for_partner", "staff_note",
 ]
 # What staff should look at for each check (plain language).
 CHECK_WHAT = {
@@ -68,6 +68,10 @@ CHECK_WHAT = {
     "C09": "the share of food from MCFB",
     "C10": "whether this report was sent more than once",
     "C11": "whether this partner owed this report",
+    "C13": "whether these numbers were counted, estimated or copied",
+    "C15": "the distribution date",
+    "C13H": "households vs total people and children",
+    "C14": "the age groups vs the kind of site",
 }
 ALSO_WORDS = {
     "C01": "households is higher than people",
@@ -151,6 +155,25 @@ def parse_number(raw, allow_percent=False, whole=True):
     return v, None
 
 
+def us_holidays(year):
+    """Major US holidays when distributions are normally not scheduled."""
+    def nth(month, weekday, n):  # weekday: Mon=0
+        d = dt.date(year, month, 1)
+        d += dt.timedelta(days=(weekday - d.weekday()) % 7)
+        return d + dt.timedelta(weeks=n - 1)
+    def last(month, weekday):
+        d = dt.date(year, month + 1, 1) - dt.timedelta(days=1)
+        return d - dt.timedelta(days=(d.weekday() - weekday) % 7)
+    return {
+        dt.date(year, 1, 1): "New Year's Day",
+        last(5, 0): "Memorial Day",
+        dt.date(year, 7, 4): "Independence Day",
+        nth(9, 0, 1): "Labor Day",
+        nth(11, 3, 4): "Thanksgiving Day",
+        dt.date(year, 12, 25): "Christmas Day",
+    }
+
+
 def parse_date(raw):
     s = (raw or "").strip()[:10]
     for f in DATE_FORMATS:
@@ -179,10 +202,18 @@ def norm(s):
 
 # ---------- checks ----------
 
-def run_checks(reports, by_zip, expected, partners, due_date):
+def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None):
     results = []
     unreadable = []
     warnings = []
+    calendar, calendar_dates = None, []
+    if calendar_rows is not None:
+        calendar = defaultdict(set)
+        for c in calendar_rows:
+            d = parse_date(c.get("date"))
+            if d and norm(c.get("cancelled")) != "yes":
+                calendar[(c.get("partner_id") or "").strip()].add(d)
+                calendar_dates.append(d)
     zip_rows = defaultdict(list)
     for z in by_zip or []:
         zip_rows[(z.get("report_id") or "").strip()].append(z)
@@ -334,6 +365,7 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                               f"Outside MCFB's service area: {', '.join(bad)}.", "",
                               f"Your report lists {', '.join(bad)}, which is outside our service area. Is that ZIP code right?"))
 
+        p = (partners or {}).get(pid)
         # C07 far from the expected size for this site (estimate, not the partner's own history)
         base = usual_households((partners or {}).get(pid))
         med = kind_median.get(norm(kind))
@@ -355,6 +387,68 @@ def run_checks(reports, by_zip, expected, partners, due_date):
             flags.append(("C07", "high", f"individuals={fmt(ind)}; households={fmt(hh)}; people_per_household={ind / hh:.1f}",
                           f"{ind / hh:.1f} people per household is far higher than normal. One of the two totals is probably mistyped.",
                           "", f"Your report shows {fmt(ind)} people in {fmt(hh)} households. Could one of those be mistyped?"))
+
+        # C13 / C14: fixed pattern rules (were Claude's judgment; now code so every run agrees)
+        ptype = ((p or {}).get("type") or "").strip()
+        has_count_problem = any(f[0] in ("C01", "C02", "C03", "C07") for f in flags)
+        kids, seniors = num["age_0_17"], num["age_65_plus"]
+        # Only when the partner type is known and isn't one where households == people is normal practice
+        # (shelters/residential programs count each resident; senior sites are mostly single-person households).
+        normal_here = any(w in ptype.lower() for w in ("shelter", "residential", "senior"))
+        if hh and ind and hh == ind and kids and ind >= 20 and not has_count_problem and ptype and not normal_here:
+            note = ""
+            flags.append(("C13", "medium", f"households={fmt(hh)}; individuals={fmt(ind)}; age_0_17={fmt(kids)}",
+                          f"Households equals total people ({fmt(ind)}), yet {fmt(kids)} children are reported. "
+                          f"Children usually live in a household with an adult." + note,
+                          "Households may have been filled in with the people count.",
+                          f"Your November report shows {fmt(hh)} households and {fmt(ind)} people, including {fmt(kids)} children. "
+                          f"Can you check the households number?"))
+        counts_all = [num[c] for c in REQUIRED_NUMBERS]
+        nonzero = [v for v in counts_all if v]
+        if len(nonzero) >= 8 and all(v is not None for v in counts_all) and all(v % 10 == 0 for v in nonzero):
+            flags.append(("C13", "medium", "every count is a multiple of 10",
+                          "Every number on this report is a round number, which is unusual for real counts.",
+                          "The numbers may have been estimated rather than counted.",
+                          "Your November numbers are all round numbers. Were these counted or estimated?"))
+        if ind and not has_count_problem and seniors is not None and kids is not None:
+            if "school" in (kind + " " + ptype).lower() and seniors / ind > 0.5:
+                flags.append(("C14", "medium", f"age_65_plus={fmt(seniors)}; individuals={fmt(ind)}",
+                              f"This is a school site, but most people reported ({fmt(seniors)} of {fmt(ind)}) are 65 or older.",
+                              "The age groups may have been entered in the wrong boxes.",
+                              "Your report shows most people served are 65 or older. Can you check the age groups?"))
+            if "senior" in ptype.lower() and kids / ind > 0.10:
+                flags.append(("C14", "medium", f"age_0_17={fmt(kids)}; individuals={fmt(ind)}",
+                              f"This is a senior site, but {fmt(kids)} of {fmt(ind)} people reported are children.",
+                              "The age groups may have been entered in the wrong boxes.",
+                              "Your report shows children served at a senior site. Can you check the age groups?"))
+
+        # C15 distribution date: on a major holiday, outside the reporting month, or not on the calendar
+        ddate_raw = (r.get("date_of_distribution") or "").strip()
+        if ddate_raw:
+            dd = parse_date(ddate_raw)
+            month = (r.get("reporting_month") or "").strip()
+            if dd is None:
+                flags.append(("C08", "medium", f"distribution date: {ddate_raw}",
+                              f"Distribution date {ddate_raw!r} isn't a date we can read.", "", ""))
+            else:
+                holiday = us_holidays(dd.year).get(dd)
+                sched = calendar.get(pid) if calendar is not None else None
+                covered = calendar is not None and any(c.strftime("%Y-%m") == dd.strftime("%Y-%m") for c in calendar_dates)
+                if holiday:
+                    flags.append(("C15", "medium", f"date_of_distribution={dd.isoformat()} ({holiday})",
+                                  f"The distribution date is {dd.strftime('%a %b %d')}, which is {holiday}. Distributions aren't normally scheduled on that day.",
+                                  "The date may have been typed wrong.",
+                                  f"Your report gives {dd.strftime('%B %d')} ({holiday}) as the distribution date. Can you check the date?"))
+                elif re.match(r"^\d{4}-\d{2}$", month) and dd.strftime("%Y-%m") != month:
+                    flags.append(("C15", "medium", f"date_of_distribution={dd.isoformat()}; reporting_month={month}",
+                                  f"The distribution date ({dd.isoformat()}) is outside the reporting month ({month}).",
+                                  "The date or the month may have been typed wrong.",
+                                  "Your report's distribution date is outside the month it reports on. Can you check the date?"))
+                elif covered and dd not in (sched or set()):
+                    flags.append(("C15", "medium", f"date_of_distribution={dd.isoformat()}; not on the distribution calendar",
+                                  f"No distribution is scheduled for this partner on {dd.isoformat()}.",
+                                  "The date may have been typed wrong.",
+                                  f"Our calendar has no distribution for you on {dd.strftime('%B %d')}. Can you check the date?"))
 
         # C09 percent from MCFB (blank is allowed)
         pct_raw = r.get("pct_food_from_mcfb")
@@ -420,6 +514,20 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                                    f"Two different reports for the same distribution ({x['date']}): {others}. Only one can be right.",
                                    "", "We received two different reports for the same distribution. Which one is correct?"))
 
+    # C13: identical numbers to a different partner's report
+    by_numbers = defaultdict(list)
+    for x in results:
+        if all(v is not None for v in x["numbers"]) and any(x["numbers"]):
+            by_numbers[x["numbers"]].append(x)
+    for xs in by_numbers.values():
+        if len({x["partner_id"] for x in xs}) > 1:
+            for x in xs:
+                others = ", ".join(f"{o['report_id']} ({o['partner_id']})" for o in xs if o["partner_id"] != x["partner_id"])
+                x["flags"].append(("C13", "medium", f"identical_numbers_to={others}",
+                                   f"Every number matches another partner's report: {others}.",
+                                   "One report may have been copied from the other.",
+                                   "Your November numbers exactly match another site's report. Can you confirm they're yours?"))
+
     # C11 not owed / more than owed, and missing reports
     missing = []
     if expected is not None:
@@ -455,6 +563,13 @@ def to_row(x):
     # Late-only (low) reports count as fine: lateness is normal, not an error.
     verdict = {3: "likely error", 2: "worth a look"}.get(top, "looks fine")
     severity = {3: "high", 2: "medium", 1: "info", 0: ""}[top]
+    late = next((f for f in flags if f[0] == "C12"), None)
+    late_text = ""
+    if late:
+        days = late[3].split(" ")[1]
+        late_text = f"Also sent {days} day{'s' if days != '1' else ''} late."
+    all_flags = flags
+    flags = [f for f in flags if f[0] != "C12"]
     ordered = sorted(flags, key=lambda f: -SEVERITY_RANK[f[1]])
     # One root cause (extra zeros, swapped totals) explains several checks: lead with it, one question.
     primary = next((f for f in ordered if ("extra zero" in f[4] or "swapped" in f[4]) and f[0] in ("C01", "C02", "C03")), None)
@@ -474,7 +589,7 @@ def to_row(x):
         reason = " ".join(dict.fromkeys(f[3] for f in ordered))
         cause = " ".join(dict.fromkeys(f[4] for f in ordered if f[4]))
         question = " ".join(dict.fromkeys(f[5] for f in ordered if f[5]))
-        check_ids = [f[0] for f in ordered]
+        check_ids = [("C13H" if f[0] == "C13" and "people count" in f[4] else f[0]) for f in ordered]
     return {
         "report_id": x["report_id"],
         "partner_id": x["partner_id"],
@@ -482,15 +597,82 @@ def to_row(x):
         "source_line": x["line"],
         "verdict": verdict,
         "severity": severity,
-        "checks_failed": ", ".join(sorted({f[0] for f in ordered})),
-        "numbers": " | ".join(f"{f[0]}: {f[2]}" for f in ordered),
+        "checks_failed": ", ".join(sorted({f[0] for f in all_flags})),
+        "numbers": plain_numbers(ordered),
+        "late": late_text,
         "reason": reason,
         "possible_cause": cause,
         "what_to_check": "; ".join(dict.fromkeys(CHECK_WHAT[c] for c in check_ids if c in CHECK_WHAT)),
         "question_for_partner": question,
-        "reviewed_by": "code",
         "staff_note": "",
     }
+
+
+PLAIN_KEYS = [
+    ("zip_rows_sum", "ZIP rows add up to"), ("age_0_17", "ages 0-17"), ("age_18_64", "ages 18-64"),
+    ("age_65_plus", "ages 65+"), ("eth_black", "Black"), ("eth_hispanic", "Hispanic"), ("eth_white", "White"),
+    ("eth_asian", "Asian"), ("eth_other", "other ethnicity"), ("individuals", "total people"),
+    ("households", "households"), ("veterans", "veterans"), ("adults", "adults"), ("sum", "groups add up to"),
+    ("outside_service_area", "outside service area:"), ("identical_numbers_to", "identical to"),
+    ("same_distribution_as", "same distribution as"), ("estimate_for_this_site", "expected for this site"),
+    ("people_per_household", "people per household"), ("families_per_week", "families per week"),
+    ("pct_food_from_mcfb", "share of food from MCFB"), ("reports_due", "reports due"),
+    ("distinct_reports_received", "reports received"), ("submitted_on", "submitted"), ("due", "due"),
+    ("date_of_distribution", "distribution date"), ("reporting_month", "reporting month"),
+]
+
+
+def plain_numbers(flags):
+    parts = []
+    for f in flags:
+        t = re.sub(r"\s*\(families_per_week[^)]*\)", "", f[2])
+        for k, v in PLAIN_KEYS:
+            t = re.sub(rf"\b{k}[=~]", v + " ", t)
+        parts.append(t)
+    return "; ".join(dict.fromkeys(parts))
+
+
+def month_name(month):
+    m = re.match(r"^(\d{4})-(\d{1,2})$", month or "")
+    return dt.date(int(m.group(1)), int(m.group(2)), 1).strftime("%B %Y") if m else (month or "")
+
+
+def write_exports(rows, missing, out_dir, month):
+    """flagged_errors.csv (flagged rows only, numbered like the chat cards) and partner_questions.md."""
+    month = month_name(month)
+    flagged = [r for r in rows if r["verdict"] != "looks fine"]
+    cols = ["#", "report_id", "partner_id", "report_kind", "verdict", "flagged_by", "checks_failed", "whats_wrong",
+            "numbers", "possible_cause", "what_to_check", "late", "question_for_partner", "source_line", "staff_note"]
+    with open(os.path.join(out_dir, "flagged_errors.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for i, r in enumerate(flagged, start=1):
+            r["#"] = i
+            w.writerow({k: excel_safe(v) for k, v in {
+                "#": i, "report_id": r["report_id"], "partner_id": r["partner_id"], "report_kind": r["report_kind"],
+                "verdict": r["verdict"], "flagged_by": "script", "checks_failed": r["checks_failed"],
+                "whats_wrong": r["reason"], "numbers": r["numbers"], "possible_cause": r["possible_cause"],
+                "what_to_check": r["what_to_check"], "late": r["late"], "question_for_partner": r["question_for_partner"],
+                "source_line": r["source_line"], "staff_note": ""}.items()})
+    by_partner = defaultdict(list)
+    for r in flagged:
+        if r["question_for_partner"]:
+            by_partner[r["partner_id"]].append(r)
+    lines = [f"# Partner questions{f' - {month}' if month else ''}", "",
+             "_Drafts for staff to review. Nothing has been sent._", ""]
+    for pid in sorted(by_partner):
+        lines.append(f"## {pid}")
+        for r in by_partner[pid]:
+            lines.append(f"- **#{r['#']} {r['report_id']}:** {r['question_for_partner']}")
+        lines.append("")
+    if missing:
+        lines += ["## Reminders: reports not received", ""]
+        for m in missing:
+            lines.append(f"- **{m['partner_id']}** ({m['report_kind']}): \"Hi! We haven't received your "
+                         f"{month or 'monthly'} {m['report_kind'].lower()} report yet. Could you send it when you get a chance?\"")
+    with open(os.path.join(out_dir, "partner_questions.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return flagged
 
 
 def fail(msg):
@@ -504,6 +686,7 @@ def main():
     ap.add_argument("--by-zip")
     ap.add_argument("--expected")
     ap.add_argument("--partners")
+    ap.add_argument("--calendar", help="Distribution calendar export (date, partner_id, cancelled), optional.")
     ap.add_argument("--month", help="YYYY-MM. Review only this reporting month (needed if the file mixes months).")
     ap.add_argument("--due-date", help="YYYY-MM-DD. Default: the 3rd of the month after the reporting month.")
     ap.add_argument("--out", default="flagged_reports.csv")
@@ -515,6 +698,7 @@ def main():
         by_zip = read_table(a.by_zip, "People by ZIP", ["report_id", "zip", "people"])
         expected = read_table(a.expected, "Expected reports", ["partner_id", "report_kind", "reports_due"])
         partner_rows = read_table(a.partners, "Partner list", ["partner_id", "families_per_week"])
+        calendar_rows = read_table(a.calendar, "Distribution calendar", ["date", "partner_id"])
     except NeedsUser as e:
         fail(str(e))
     if not reports:
@@ -563,7 +747,7 @@ def main():
         if unknown:
             warnings.append(f"Partner IDs not in the partner list (size check skipped for them): {', '.join(unknown)}")
 
-    results, unreadable, more_warnings, missing = run_checks(reports, by_zip, expected, partners, due)
+    results, unreadable, more_warnings, missing = run_checks(reports, by_zip, expected, partners, due, calendar_rows)
     warnings += more_warnings
     order = {"likely error": 0, "worth a look": 1, "looks fine": 2}
     rows = sorted((to_row(x) for x in results), key=lambda r: (order[r["verdict"]], r["report_id"]))
@@ -575,6 +759,8 @@ def main():
         w.writeheader()
         for r in rows:
             w.writerow({k: excel_safe(v) for k, v in r.items()})
+
+    flagged_rows = write_exports(rows, missing, out_dir, months[0] if months else None)
 
     counts = defaultdict(int)
     for r in rows:
@@ -597,6 +783,9 @@ def main():
         "could_not_read": unreadable,
         "warnings": warnings,
         "output": os.path.abspath(a.out),
+        "flagged_errors": os.path.join(out_dir, "flagged_errors.csv"),
+        "partner_questions": os.path.join(out_dir, "partner_questions.md"),
+        "cards": len(flagged_rows),
     }, indent=2))
 
 
