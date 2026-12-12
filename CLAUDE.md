@@ -115,7 +115,7 @@ This tool handles numbers that come from records about real people, so the secur
 ### Least privilege and human control
 - The tool only reads input CSVs and writes to `output/`. It reaches nothing on the network except the Claude API, and it has no credentials for Airtable or Link2Feed.
 - **No auto-send.** Reminder emails are saved as drafts in files. A staff member reviews and sends them.
-- **Staff make every decision.** Every output row has a blank `staff_decision` column, and the tool never marks a report as approved or corrected.
+- **Staff check every error.** The tool flags and explains only. It never fixes a value, suggests a corrected number, or marks a flag resolved.
 
 ### Dependencies
 - The check script uses only the Python standard library. Add a package only if the team agrees, and pin it in `requirements.txt`.
@@ -144,21 +144,22 @@ There's no app, no API key and nothing to install. The full spec is in `docs/rep
 - **The script uses only the Python standard library,** so it runs anywhere, including inside Claude. If the Python on Windows says "not found", use `py`.
 - **Layout:**
   - `data/`: copied sample CSVs (invented data only; never the answer keys).
-  - `skill/partner-report-review/SKILL.md`: the instructions Claude follows.
-  - `skill/partner-report-review/scripts/check_reports.py`: the code checks (C01–C12).
+  - `.claude/skills/partner-report-review/SKILL.md`: the instructions Claude follows.
+  - `.claude/skills/partner-report-review/scripts/check_reports.py`: the code checks (C01–C12).
   - `docs/`: specs.
   - `output/`: generated files (git-ignored).
 - **Try the checks locally:**
   ```
-  py skill/partner-report-review/scripts/check_reports.py --reports data/p4a_partner_reports_nov.csv --by-zip data/p4a_partner_reports_nov_by_zip.csv --expected data/p4a_expected_reports_nov.csv --partners data/shared_partners.csv --out output/flagged_reports.csv
+  py .claude/skills/partner-report-review/scripts/check_reports.py --reports data/p4a_partner_reports_nov.csv --by-zip data/p4a_partner_reports_nov_by_zip.csv --expected data/p4a_expected_reports_nov.csv --partners data/shared_partners.csv --out output/flagged_reports.csv
   ```
 - **Every flag carries a reason.** Each row gets the following:
   - `report_id` and `partner_id`
   - The checks failed and the numbers behind them.
   - A plain-English reason and a severity.
-  - A suggested fix, labeled as a guess.
+  - A possible cause, never a corrected value.
+  - What to check.
   - A question for the partner.
-  - A blank `staff_decision` column.
+  - A blank `staff_note` column for staff.
 
 ## Team
 

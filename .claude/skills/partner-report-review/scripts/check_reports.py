@@ -50,9 +50,33 @@ SIZE_LOW, SIZE_HIGH = 0.4, 2.5
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 OUTPUT_COLUMNS = [
     "report_id", "partner_id", "report_kind", "source_line", "verdict", "severity",
-    "checks_failed", "numbers", "reason", "suggested_fix",
-    "question_for_partner", "reviewed_by", "staff_decision", "staff_corrected_value", "staff_note",
+    "checks_failed", "numbers", "reason", "possible_cause", "what_to_check",
+    "question_for_partner", "reviewed_by", "staff_note",
 ]
+# What staff should look at for each check (plain language).
+CHECK_WHAT = {
+    "TOTAL": "total people vs the age, ethnicity and ZIP numbers",
+    "TOTAL_NOZIP": "total people vs the age and ethnicity numbers",
+    "C01": "households vs total people",
+    "C02": "the three age numbers vs total people",
+    "C03": "the five ethnicity numbers vs total people",
+    "C04": "veterans vs adults (ages 18-64 + 65+)",
+    "C05": "the people-by-ZIP rows vs total people",
+    "C06": "the ZIP codes listed",
+    "C07": "the totals vs the site's size and people per household",
+    "C08": "the blank or unreadable fields",
+    "C09": "the share of food from MCFB",
+    "C10": "whether this report was sent more than once",
+    "C11": "whether this partner owed this report",
+}
+ALSO_WORDS = {
+    "C01": "households is higher than people",
+    "C02": "the age groups don't match",
+    "C03": "the ethnicity groups don't match",
+    "C05": "the ZIP rows don't match",
+    "C07": "the totals look out of proportion",
+}
+HAVE = {"zip": False}
 NUMBER_RE = re.compile(r"^\d+(\.\d+)?$")
 DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y")
 
@@ -187,22 +211,38 @@ def run_checks(reports, by_zip, expected, partners, due_date):
             unreadable.append({"line": line, "why": "no report_id or partner_id"})
             continue
         kind = (r.get("report_kind") or "").strip()
-        flags = []  # (check_id, severity, numbers, reason, suggested_fix, question)
+        kind_problem = None
+        if not re.match(r"^[A-Za-z][A-Za-z /&-]{0,40}$", kind):
+            kind_problem = kind
+            kind = ""
+        flags = []  # (check_id, severity, numbers, reason, possible_cause, question)
 
         num = {}
+        field_problems = []
         for c in REQUIRED_NUMBERS:
             v, problem = parse_number(r.get(c))
-            label = {"eth_black": "Black", "eth_hispanic": "Hispanic", "eth_white": "White", "eth_asian": "Asian",
+            label = {"eth_black": "Black (ethnicity)", "eth_hispanic": "Hispanic (ethnicity)", "eth_white": "White (ethnicity)", "eth_asian": "Asian (ethnicity)",
                      "eth_other": "other ethnicity", "age_0_17": "ages 0-17", "age_18_64": "ages 18-64",
                      "age_65_plus": "ages 65+", "total_households": "total households",
                      "total_individuals": "total people"}.get(c, c.replace("_", " "))
             if problem:
-                shown = fmt(v) if problem == "negative" else problem
-                flags.append(("C08", "medium", f"{c}={shown} (line {line})",
-                              f"{label} is {shown}.", "",
-                              f"Your November report has {label} {shown}. What should it be?"))
+                shown = fmt(v) if problem == "negative" else problem.replace("'", "")
+                field_problems.append((c, label, shown))
                 v = None  # don't do arithmetic with an unreadable value
             num[c] = v
+        if kind_problem is not None:
+            field_problems.append(("report_kind", "report kind", "blank" if kind_problem == "" else "unreadable"))
+        if field_problems:
+            def and_join(xs):
+                return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+            labels = [lab for _, lab, _ in field_problems]
+            blanks = [lab for _, lab, sh in field_problems if sh == "blank"]
+            others = [f"{lab} is {sh}" for _, lab, sh in field_problems if sh != "blank"]
+            parts = ([f"{and_join(blanks)} {'is' if len(blanks) == 1 else 'are'} blank"] if blanks else []) + others
+            text = "; ".join(parts)
+            flags.append(("C08", "medium", "; ".join(f"{lab}: {sh}" for _, lab, sh in field_problems),
+                          text[0].upper() + text[1:] + ".", "",
+                          f"Your November report is missing or unclear for {and_join(labels)}. Could you send those numbers?"))
         hh, ind = num["total_households"], num["total_individuals"]
 
         # Zeros: nothing served, or people without households.
@@ -224,12 +264,12 @@ def run_checks(reports, by_zip, expected, partners, due_date):
         age_sum = sum(num[c] for c in AGE_COLS) if all(num[c] is not None for c in AGE_COLS) else None
         if hh and ind and hh > ind:
             swapped = age_sum == hh
-            fix = (f"possibly swapped: households {fmt(ind)}, people {fmt(hh)} (age groups add up to {fmt(hh)}) - a guess, confirm with partner"
+            cause = ("Households and people may be swapped: the age groups add up to the households number, not total people."
                    if swapped else "")
             flags.append(("C01", "high", f"households={fmt(hh)}; individuals={fmt(ind)}",
                           f"More households ({fmt(hh)}) than people ({fmt(ind)}). Every household has at least one person."
                           + (" The age groups add up to the households number, so the two totals look swapped." if swapped else ""),
-                          fix, f"Your report shows {fmt(hh)} households but {fmt(ind)} people. Could those two be swapped or mistyped?"))
+                          cause, f"Your report shows {fmt(hh)} households but {fmt(ind)} people. Could those two be swapped or mistyped?"))
 
         # C02 / C03 groups add up to individuals
         for cid, cols, name in (("C02", AGE_COLS, "age groups"), ("C03", ETH_COLS, "ethnicity groups")):
@@ -240,25 +280,25 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                     off = abs(total - ind) / ind
                     sev = "high" if off > 0.10 else "medium"
                     parts = "; ".join(f"{c}={fmt(num[c])}" for c in cols)
-                    fix, how_off = "", f"{off:.0%} off"
+                    cause, how_off = "", f"{off:.0%} off"
                     other = [num[c] for c in (ETH_COLS if cid == "C02" else AGE_COLS)]
                     if all(v is not None for v in other) and sum(other) == ind:
                         other_name = "ethnicity groups" if cid == "C02" else "age groups"
-                        fix = (f"total people ({fmt(ind)}) matches the {other_name}, so one of the {name} is likely off by "
-                               f"{fmt(abs(total - ind))} - a guess, ask the partner which one")
+                        cause = f"Total people matches the {other_name}, so the problem is probably in the {name}."
                     if swapped and total == hh:
                         how_off = "they match the households number instead (see C01)"
                     elif total:
                         for k in (10, 100, 1000):
                             if ind == total * k:
-                                fix = f"possibly {fmt(total)} people ({'extra zero' if k == 10 else 'extra zeros'}?) - a guess, confirm with partner"
-                                how_off = f"total people is exactly {k}x the {name}"
-                    question = (f"Your November report shows {fmt(ind)} people served. Did you mean {fmt(total)}?"
-                                if "extra zero" in fix else
-                                f"Your {name} add up to {fmt(total)} but total people is {fmt(ind)}. Which number is right?")
+                                cause = f"Total people is far larger than every breakdown: possibly {'an extra zero' if k == 10 else 'extra zeros'} in the total."
+                                how_off = None
+                    question = (f"Your November report shows {fmt(ind)} people served, but your breakdowns add up to {fmt(total)}. Can you check the total?"
+                                if "extra zero" in cause else
+                                f"Your {name} add up to {fmt(total)} but total people is {fmt(ind)}. Can you check these numbers?")
                     flags.append((cid, sev, f"{parts}; sum={fmt(total)}; individuals={fmt(ind)}",
-                                  f"The {name} add up to {fmt(total)}, but total people is {fmt(ind)} ({how_off}).",
-                                  fix, question))
+                                  (f"Total people is {fmt(ind)}, but the {name} add up to {fmt(total)}." if how_off is None else
+                                   f"The {name} add up to {fmt(total)}, but total people is {fmt(ind)} ({how_off})."),
+                                  cause, question))
 
         # C04 veterans > adults
         vet = num["veterans"]
@@ -279,38 +319,38 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                 code = (z.get("zip") or "").strip()
                 parsed.append((code, p or 0))
                 if code not in SERVICE_ZIPS:
-                    bad.append(f"{code} ({fmt(p)} people)")
+                    bad.append(f"{fmt(p)} people in ZIP {code}")
             if ind is not None and zsum != ind:
-                fix = ""
+                cause = ""
                 for code, p in parsed:
                     if p and p % 2 == 0 and zsum - p / 2 == ind:
-                        fix = f"possibly ZIP {code} should be {fmt(p / 2)}, not {fmt(p)} (entered twice?) - a guess, confirm with partner"
+                        cause = f"The ZIP rows add up to more than total people; the gap is in ZIP {code}, which may have been entered twice."
                         break
                 flags.append(("C05", "medium", f"zip_rows_sum={fmt(zsum)}; individuals={fmt(ind)}",
-                              f"People by ZIP code add up to {fmt(zsum)}, but total people is {fmt(ind)}.", fix,
+                              f"People by ZIP code add up to {fmt(zsum)}, but total people is {fmt(ind)}.", cause,
                               f"Your ZIP code breakdown adds up to {fmt(zsum)} but total people is {fmt(ind)}. Can you check it?"))
             if bad:
                 flags.append(("C06", "medium", "outside_service_area=" + ", ".join(bad),
-                              f"ZIP code(s) outside MCFB's service area: {', '.join(bad)}.", "",
-                              f"Your report lists people from {', '.join(bad)}, outside our service area. Is that ZIP code right?"))
+                              f"Outside MCFB's service area: {', '.join(bad)}.", "",
+                              f"Your report lists {', '.join(bad)}, which is outside our service area. Is that ZIP code right?"))
 
         # C07 far from the expected size for this site (estimate, not the partner's own history)
         base = usual_households((partners or {}).get(pid))
         med = kind_median.get(norm(kind))
-        hh_for_size = ind if swapped else hh  # judge size after undoing an obvious swap
-        if hh_for_size and base and med:
+        hh_for_size = hh
+        if hh_for_size and base and med and not swapped:  # a swap is already flagged; don't show swapped values
             expected_hh = base * med
             rel = hh_for_size / expected_hh
             if rel > SIZE_HIGH or rel < SIZE_LOW:
-                fix = ""
+                cause = ""
                 for k in (10, 100, 1000):
                     if SIZE_LOW <= (hh_for_size / k) / expected_hh <= SIZE_HIGH:
-                        fix = f"possibly {fmt(hh_for_size / k)} households (extra zero{'s' if k > 10 else ''}?) - a guess, confirm with partner"
+                        cause = f"Households may have {'an extra zero' if k == 10 else 'extra zeros'}."
                         break
                 flags.append(("C07", "high",
                               f"households={fmt(hh_for_size)}; estimate_for_this_site~{fmt(round(expected_hh))} (families_per_week x 4.33 x typical ratio for {kind})",
                               f"Households ({fmt(hh_for_size)}) is about {rel:.1f}x what we'd expect for this site (~{fmt(round(expected_hh))}, estimated from its weekly families).",
-                              fix, f"Your November report shows {fmt(hh_for_size)} households, which is {'well above' if rel > 1 else 'well below'} what we'd expect for your site. Is that right?"))
+                              cause, f"Your November report shows {fmt(hh_for_size)} households, which is {'well above' if rel > 1 else 'well below'} what we'd expect for your site. Is that right?"))
         if hh and ind and not swapped and ind / hh > 8:
             flags.append(("C07", "high", f"individuals={fmt(ind)}; households={fmt(hh)}; people_per_household={ind / hh:.1f}",
                           f"{ind / hh:.1f} people per household is far higher than normal. One of the two totals is probably mistyped.",
@@ -336,7 +376,7 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                               f"Submitted date {sub!r} isn't a date we can read.", "", ""))
             elif d > due_date:
                 flags.append(("C12", "low", f"submitted_on={d.isoformat()}; due={due_date.isoformat()}",
-                              f"Submitted {(d - due_date).days} day(s) after the due date.", "", ""))
+                              f"Submitted {(d - due_date).days} day{'s' if (d - due_date).days != 1 else ''} after the due date.", "", ""))
 
         ids_seen[rid].append(len(results))
         results.append({"report_id": rid, "partner_id": pid, "report_kind": kind, "line": line,
@@ -352,7 +392,8 @@ def run_checks(reports, by_zip, expected, partners, due_date):
             warnings.append(f"report_id {rid} appears {len(idxs)} times (lines {lines}).")
             for i in idxs:
                 results[i]["flags"].append(("C10", "high", f"report_id {rid} on lines {lines}",
-                                            f"The same report ID appears {len(idxs)} times in the file.", "", ""))
+                                            f"The same report ID appears {len(idxs)} times in the file.", "",
+                                            "We received this report ID more than once. Which version is correct?"))
 
     # C10 duplicates: same partner, kind, month and distribution date.
     groups = defaultdict(list)
@@ -366,12 +407,13 @@ def run_checks(reports, by_zip, expected, partners, due_date):
             same = [results[j] for j in idxs if j != i and results[j]["numbers"] == x["numbers"]]
             diff = [results[j] for j in idxs if j != i and results[j]["numbers"] != x["numbers"]]
             if same:
-                # Keep the earliest copy; flag the later one(s) as the probable duplicate.
+                # Flag the later copy (staff decide which to keep).
                 first = min([x] + same, key=lambda o: (o["submitted"], o["line"]))
                 if first is not x:
                     x["flags"].append(("C10", "medium", f"identical_numbers_to={first['report_id']}",
                                        f"Same partner, month and numbers as {first['report_id']}, sent earlier. Looks like it was submitted twice.",
-                                       f"probably a duplicate of {first['report_id']}: keep {first['report_id']}, don't count {x['report_id']} - a guess, confirm", ""))
+                                       f"Looks like a second copy of {first['report_id']} (identical numbers, sent later).",
+                                       "We received two identical November reports from you. Was that one distribution reported twice, or were they two separate distributions?"))
             if diff and x["date"]:
                 others = ", ".join(o["report_id"] for o in diff)
                 x["flags"].append(("C10", "high", f"same_distribution_as={others}; different numbers",
@@ -398,7 +440,8 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                 why = "was not expected to send this kind of report" if due == 0 else f"owed {due} report(s) but sent {len(distinct)} different ones"
                 for i in idxs:
                     results[i]["flags"].append(("C11", "medium", f"reports_due={due}; distinct_reports_received={len(distinct)}",
-                                                f"This partner {why}.", "", ""))
+                                                f"This partner {why}.", "",
+                                                "We weren't expecting this report from you for November. Can you tell us which distribution it covers?"))
         for key, due in sorted(due_by.items()):
             got = len({results[i]["numbers"] for i in received.get(key, [])})
             if due > got:
@@ -419,14 +462,19 @@ def to_row(x):
         explained = [f for f in ordered if f[0] in ("C01", "C02", "C03", "C05", "C07") and f is not primary]
         rest = [f for f in ordered if f is not primary and f not in explained]
         also = sorted({f[0] for f in explained})
-        reason = primary[3] + (f" This one problem also explains {', '.join(also)}." if also else "")
+        also_words = [ALSO_WORDS[c] for c in also if c in ALSO_WORDS]
+        reason = primary[3] + (f" This one problem also explains: {'; '.join(also_words)}." if also_words else "")
         reason = " ".join([reason] + [f[3] for f in rest])
-        fix = primary[4]
+        cause = primary[4]
         question = primary[5]
+        check_ids = [primary[0]] + [f[0] for f in rest]
+        if "extra zero" in primary[4]:
+            check_ids = ["TOTAL" if HAVE["zip"] else "TOTAL_NOZIP"] + [f[0] for f in rest]
     else:
         reason = " ".join(dict.fromkeys(f[3] for f in ordered))
-        fix = " ".join(dict.fromkeys(f[4] for f in ordered if f[4]))
+        cause = " ".join(dict.fromkeys(f[4] for f in ordered if f[4]))
         question = " ".join(dict.fromkeys(f[5] for f in ordered if f[5]))
+        check_ids = [f[0] for f in ordered]
     return {
         "report_id": x["report_id"],
         "partner_id": x["partner_id"],
@@ -434,14 +482,13 @@ def to_row(x):
         "source_line": x["line"],
         "verdict": verdict,
         "severity": severity,
-        "checks_failed": ", ".join(dict.fromkeys(f[0] for f in ordered)),
+        "checks_failed": ", ".join(sorted({f[0] for f in ordered})),
         "numbers": " | ".join(f"{f[0]}: {f[2]}" for f in ordered),
         "reason": reason,
-        "suggested_fix": fix,
+        "possible_cause": cause,
+        "what_to_check": "; ".join(dict.fromkeys(CHECK_WHAT[c] for c in check_ids if c in CHECK_WHAT)),
         "question_for_partner": question,
         "reviewed_by": "code",
-        "staff_decision": "",
-        "staff_corrected_value": "",
         "staff_note": "",
     }
 
@@ -475,10 +522,14 @@ def main():
 
     months = sorted({(r.get("reporting_month") or "").strip() for r in reports} - {""})
     if a.month:
+        left_out = [r for r in reports if (r.get("reporting_month") or "").strip() != a.month]
         reports = [r for r in reports if (r.get("reporting_month") or "").strip() == a.month]
         if not reports:
             fail(f"No reports for month {a.month}. Months in the file: {', '.join(months)}")
         months = [a.month]
+        if left_out:
+            warnings.append(f"{len(left_out)} row(s) from other months left out (lines "
+                            f"{', '.join(str(r['_line']) for r in left_out)}).")
     elif len(months) > 1:
         fail(f"The file mixes reporting months: {', '.join(months)}. Which month should be reviewed? "
              f"(rerun with --month)")
@@ -497,13 +548,16 @@ def main():
             warnings.append(f"reporting_month {months[0]!r} isn't YYYY-MM, so the due date is unknown: "
                             f"late check (C12) skipped. Rerun with --due-date to turn it on.")
 
+    if not a.due_date and not months:
+        warnings.append("reporting_month is blank, so the due date is unknown: late check (C12) skipped. Rerun with --due-date to turn it on.")
+    HAVE["zip"] = by_zip is not None
     partners = {p["partner_id"].strip(): p for p in partner_rows if p.get("partner_id")} if partner_rows else None
     if by_zip is None:
         warnings.append("No ZIP file given: C05 and C06 skipped.")
     if expected is None:
         warnings.append("No expected-reports file given: C11 and the missing-reports list skipped.")
     if partners is None:
-        warnings.append("No partner list given: C07 size comparison skipped.")
+        warnings.append("No partner list given: C07 site-size comparison skipped (people per household is still checked).")
     else:
         unknown = sorted({(r.get("partner_id") or "").strip() for r in reports} - set(partners) - {""})
         if unknown:
