@@ -152,8 +152,9 @@ def suppress(rows):
     too, so it can't be worked out by subtracting the other rows from the total."""
     for field in COUNT_FIELDS:
         hidden = [r for r in rows if r[field] < SMALL]
-        # Not for "Not recorded": it names no place, so it isn't worth hiding a real ZIP over.
-        if len(hidden) == 1 and hidden[0][field] > 0 and hidden[0]["zip"] != NO_ZIP:
+        # "Not recorded" too: the headline total is shown, so a lone hidden "Not recorded" count
+        # could be worked out as the total minus every ZIP row.
+        if len(hidden) == 1 and hidden[0][field] > 0:
             rest = [r for r in rows if r[field] >= SMALL]
             if rest:
                 hidden.append(min(rest, key=lambda r: r[field]))

@@ -64,6 +64,7 @@ Error types the checks are built to catch. These 9 types cover the 15 mistakes p
 - The C07 thresholds (0.4× and 2.5×), the C04 25% line and the C13 shelter exception came from reasoning, not from food bank staff. Confirm them with Programs staff.
 - A real holiday surge above 2.5× is flagged "worth a look". Staff can confirm it with the partner.
 - The holiday list has 6 days only.
+- A people-by-ZIP row whose ZIP isn't 5 digits, or whose people count isn't a whole number of 0 or more, stops the review with the line numbers. It isn't flagged as an out-of-area ZIP (C06), because it usually means a broken export, such as Excel dropping a leading 0. Staff fix the export, or leave the ZIP file out to skip C05 and C06.
 - The service-area ZIP list is written in the script and matches `data/shared_zip_codes.csv`. If the area changes, update both.
 - "The two totals look swapped", shown next to the numbers, lets staff see the swap. The team accepted this: it names the kind of mistake, not a value.
 - Accuracy is measured on the event's sample only: **15 of 15 caught, 0 false alarms, identical across runs** (see `feedback-log.md`). Tests also plant one mistake per check, so a check that stops working fails the tests.

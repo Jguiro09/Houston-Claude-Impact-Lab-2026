@@ -1,4 +1,5 @@
-"""Regression tests for the partner-report-review check script and the unique-people counter.
+"""Regression tests for the partner-report-review check script, the unique-people counter
+and the missing-report follow-up script.
 
 Run after any change to the script or its rules:
     python tests/run_tests.py
@@ -12,7 +13,8 @@ Sections:
   4. Messy inputs: wrong/empty file, mixed months, bad values, formulas, injected text, month wording, exceptions.
   5. Docs in step: every check ID in the script appears in SKILL.md and rules-and-errors.md.
   6. Unique people by ZIP: counted once, small counts hidden, no visit-level data in any output.
-  7. Optional: score against the event answer key (kept outside this repo).
+  7. Missing-report follow-up: who is missing, drafts, tracker, and agreement with the review's list.
+  8. Optional: score against the event answer key (kept outside this repo).
 Standard library only. Exit code 0 = all passed.
 """
 import argparse
@@ -32,7 +34,8 @@ SKILL = os.path.join(ROOT, ".claude", "skills", "partner-report-review")
 SCRIPT = os.path.join(SKILL, "scripts", "check_reports.py")
 DATA = os.path.join(ROOT, "data")
 GOLDEN = os.path.join(ROOT, "tests", "golden")
-NO_EXCEPTIONS = os.path.join(ROOT, "tests", "no_exceptions.csv")  # tests ignore the live exceptions file
+NO_EXCEPTIONS = None  # set in main(): an empty exceptions file in the run's own temp folder, so parallel runs don't collide
+FOLLOW_UP = os.path.join(ROOT, ".claude", "skills", "missing-report-follow-up", "scripts", "follow_up.py")
 COUNTER = os.path.join(ROOT, ".claude", "skills", "unique-people-by-zip", "scripts", "count_people.py")
 VISITS = os.path.join(DATA, "p4a_visits_deidentified.csv")
 F = {k: os.path.join(DATA, v) for k, v in {
@@ -275,6 +278,15 @@ def messy(tmp):
     check("exception is reported in exceptions_applied",
           any(e["partner_id"] == "P-055" for e in s.get("exceptions_applied", [])), s.get("exceptions_applied"))
 
+    zbad = rows(F["zip"])
+    zbad[0] = dict(zbad[0], zip="7731")
+    zbad[1] = dict(zbad[1], people="abc")
+    write(os.path.join(m, "zip_bad.csv"), zbad)
+    code, s = run(os.path.join(m, "o8"), zip_=os.path.join(m, "zip_bad.csv"))
+    err = s.get("error", "")
+    check("4-digit ZIP or bad people count -> needs user, names the lines (no out-of-area flag)",
+          code == 2 and "5 digits on line(s) 2" in err and "people isn't a whole number" in err and "line(s) 3" in err, s)
+
 
 def docs_in_step():
     src = open(SCRIPT, encoding="utf-8").read()
@@ -345,12 +357,76 @@ def unique_people(tmp):
     counter.suppress(table)
     check("a lone hidden count can't be worked out by subtraction",
           [r["people_month"] for r in table] == [40, "<5", "<5"], table)
+    table = [dict({f: n for f in counter.COUNT_FIELDS}, zip=z, household_members=n * 3)
+             for z, n in (("77301", 40), ("77302", 12), (counter.NO_ZIP, 3))]
+    counter.suppress(table)
+    check("a lone hidden 'Not recorded' count can't be worked out from the total either",
+          [r["people_month"] for r in table] == [40, "<5", "<5"], table)
+    sample = {r["zip"]: r for r in count_people(os.path.join(u, "sample2"), VISITS)[1]["by_zip"]}
+    for field in counter.COUNT_FIELDS:
+        n_hidden = sum(1 for r in sample.values() if r[field] == counter.HIDDEN)
+        check(f"sample: {field} never has exactly one hidden cell", n_hidden != 1, n_hidden)
     code, s, text = make("bad", ["V1,notadate,SECRETKEY,P-1,7730,0,no"])
     check("bad row -> needs user, names line and columns",
           code == 2 and "line 2" in s.get("error", "") and "home_zip" in s.get("error", ""), s)
     check("error message doesn't quote visit data", "SECRETKEY" not in text and "7730" not in s.get("error", ""), text)
     code, s, _ = count_people(os.path.join(u, "wrong"), F["reports"])
     check("wrong file -> needs user", code == 2 and "Missing columns" in s.get("error", ""), s)
+
+
+def follow_up(out_dir, reports=F["reports"], expected=F["expected"], partners=F["partners"]):
+    os.makedirs(out_dir, exist_ok=True)
+    args = [sys.executable, FOLLOW_UP, "--reports", reports, "--expected", expected, "--today", "2026-12-12",
+            "--out", os.path.join(out_dir, "follow_up_tracker.csv")]
+    if partners:
+        args += ["--partners", partners]
+    p = subprocess.run(args, capture_output=True, text=True)
+    try:
+        return p.returncode, json.loads(p.stdout)
+    except json.JSONDecodeError:
+        return p.returncode, {"ok": False, "crash": p.stderr[-500:]}
+
+
+def missing_reports(tmp):
+    f = os.path.join(tmp, "follow")
+    code, s = follow_up(os.path.join(f, "run1"))
+    follow_up(os.path.join(f, "run2"))
+    check("follow-up sample runs ok", code == 0 and s.get("ok"), s)
+    ids = [o["partner_id"] for o in s.get("outstanding", [])]
+    check("92 owed; missing exactly P-010, P-061, P-081", s.get("owed") == 92 and ids == ["P-010", "P-061", "P-081"],
+          (s.get("owed"), ids))
+    check("P-051's duplicate report doesn't count as missing", "P-051" not in ids)
+    check("one reminder draft per missing partner, mentioning the month and due date",
+          all("November" in o["draft_reminder"] and "December 3" in o["draft_reminder"] for o in s["outstanding"]))
+    check("run 1 == run 2: tracker (same --today)",
+          filecmp.cmp(os.path.join(f, "run1", "follow_up_tracker.csv"), os.path.join(f, "run2", "follow_up_tracker.csv"),
+                      shallow=False))
+    _, review = run(os.path.join(f, "review"))
+    check("same missing partners as the report review",
+          sorted(ids) == sorted(x["partner_id"] for x in review.get("missing_reports", [])), review.get("missing_reports"))
+
+    exp = rows(F["expected"]) + [{"partner_id": "P-001", "report_kind": "Pantry", "distributions_expected_nov": "1",
+                                  "distributions_cancelled_nov": "0", "reports_due": "1", "on_link2feed": "no"}]
+    exp = [dict(e, reports_due="0") if e["partner_id"] == "P-002" else e for e in exp]
+    write(os.path.join(f, "exp_edge.csv"), exp)
+    parts = [dict(p, contact_email="someone@example.org", contact_phone="555-0100") for p in rows(F["partners"])]
+    parts = [dict(p, label='=HYPERLINK("x")') if p["partner_id"] == "P-010" else p for p in parts]
+    write(os.path.join(f, "partners_contacts.csv"), parts)
+    code, s = follow_up(os.path.join(f, "edge"), expected=os.path.join(f, "exp_edge.csv"),
+                        partners=os.path.join(f, "partners_contacts.csv"))
+    status = {o["partner_id"]: o["status"] for o in s.get("outstanding", [])}
+    check("owes 2, sent 1 -> Partly received", status.get("P-001") == "Partly received", status)
+    check("report from a partner that owed none -> warning",
+          any("didn't expect" in w and "P-002" in w for w in s.get("warnings", [])), s.get("warnings"))
+    raw = open(os.path.join(f, "edge", "follow_up_tracker.csv"), encoding="utf-8-sig").read()
+    check("contact email and phone never reach the tracker or summary",
+          "example.org" not in raw and "555-0100" not in raw and "example.org" not in json.dumps(s))
+    check("formula in a partner name is escaped in the tracker", "'=HYPERLINK" in raw)
+
+    rbad = rows(F["reports"])
+    write(os.path.join(f, "renamed.csv"), [{("hh" if k == "total_households" else k): v for k, v in r.items()} for r in rbad])
+    code, s = follow_up(os.path.join(f, "renamed"), reports=os.path.join(f, "renamed.csv"))
+    check("renamed column -> plain error", code != 0 and s.get("ok") is False and "total_households" in s.get("error", ""), s)
 
 
 def answer_key(tmp, path):
@@ -372,7 +448,9 @@ def main():
     ap.add_argument("--answer-key", help="Path to p4a_ANSWER_KEY_seeded_issues.csv (kept out of this repo).")
     ap.add_argument("--update-golden", action="store_true", help="Rewrite tests/golden/ from the current output.")
     a = ap.parse_args()
+    global NO_EXCEPTIONS
     tmp = tempfile.mkdtemp(prefix="prr-tests-")
+    NO_EXCEPTIONS = os.path.join(tmp, "no_exceptions.csv")  # tests ignore the live exceptions file
     with open(NO_EXCEPTIONS, "w", encoding="utf-8") as f:
         f.write("partner_id,check,value,reason,approved_by\n")
     try:
@@ -382,10 +460,10 @@ def main():
         section("4. Messy inputs", messy, tmp)
         section("5. Docs in step with the script", docs_in_step)
         section("6. Unique people by ZIP", unique_people, tmp)
+        section("7. Missing-report follow-up", missing_reports, tmp)
         if a.answer_key:
-            section("7. Answer key", answer_key, tmp, a.answer_key)
+            section("8. Answer key", answer_key, tmp, a.answer_key)
     finally:
-        os.remove(NO_EXCEPTIONS)
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{passed} passed, {len(failed)} failed")
     if failed:

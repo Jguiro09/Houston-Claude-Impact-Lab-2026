@@ -797,6 +797,18 @@ def main():
         calendar_rows = read_table(a.calendar, "Distribution calendar", ["date", "partner_id"])
     except NeedsUser as e:
         fail(str(e))
+    if by_zip:
+        # A ZIP that isn't 5 digits is a broken export, not an out-of-area ZIP: stop instead of guessing.
+        bad_zip = [z["_line"] for z in by_zip if not re.fullmatch(r"\d{5}", (z.get("zip") or "").strip())]
+        bad_people = [z["_line"] for z in by_zip if parse_number(z.get("people"))[1]]
+        if bad_zip or bad_people:
+            parts = []
+            if bad_zip:
+                parts.append(f"ZIP code isn't 5 digits on line(s) {', '.join(map(str, bad_zip[:10]))}")
+            if bad_people:
+                parts.append(f"people isn't a whole number of 0 or more on line(s) {', '.join(map(str, bad_people[:10]))}")
+            fail("People by ZIP: " + "; ".join(parts) + ". Please fix the export (Excel can drop a leading 0) "
+                 "and upload it again, or leave the ZIP file out to skip C05 and C06.")
     if not reports:
         fail("Monthly reports: the file has a header but no reports in it.")
 

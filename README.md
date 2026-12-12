@@ -21,7 +21,16 @@ Staff upload the monthly report export (CSV) to Claude and say *"Review this mon
 
 ## How to try it
 
-**The way staff would use it (no install, no API key):**
+**As one plugin in the Claude desktop app (no API key):**
+
+1. Download [`dist/mcfb-reports.zip`](dist/mcfb-reports.zip).
+2. In the Claude desktop app, click **+**, then **Plugins**, then **Manage plugins**, and upload the file.
+3. In a chat, click **+** and attach the CSVs from `data/`.
+4. Click **+**, then **Plugins**, then **mcfb-reports**, and pick **monthly-reports-menu**. Claude asks whether to check the reports, see who hasn't reported, or both.
+
+The check scripts run inside Claude, so code execution may need to be turned on in Settings. The plugin leaves out the people count, so visit data is never uploaded. After changing a skill, run `py tools/build_plugin.py` to rebuild the zip, then upload it again.
+
+**Or add just the review skill:**
 
 1. Add the `partner-report-review` skill to Claude: upload the `.claude/skills/partner-report-review/` folder as a skill. If skills aren't available, make a Claude Project, paste `SKILL.md` into its instructions and attach the script.
 2. Start a chat and upload the CSVs from `data/`:
@@ -51,7 +60,7 @@ py .claude/skills/partner-report-review/scripts/check_reports.py ^
 
 py .claude/skills/unique-people-by-zip/scripts/count_people.py --visits data/p4a_visits_deidentified.csv --zips data/shared_zip_codes.csv --out output/unique_people_by_zip.csv
 
-py tests/run_tests.py            # 95 regression tests
+py tests/run_tests.py            # 112 regression tests
 py tests/eval_consistency.py     # fresh Claude sessions must match the script
 ```
 
@@ -91,7 +100,7 @@ It also drafts reminders for the 3 partners who owe a report (P-010, P-061, P-08
   - Reports that weren't owed, late reports, numbers that look estimated or copied, and holiday or out-of-month distribution dates.
 - **The November sample:** all 15 planted mistakes are caught, with 0 false alarms.
 - **Who hasn't reported:** compares what was owed with what came in, and drafts a reminder for each missing partner.
-- **Consistent results:** the script decides every flag, so the same files always give the same flags. 95 regression tests (including one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
+- **Consistent results:** the script decides every flag, so the same files always give the same flags. 112 regression tests (including one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
 - **Guardrails:**
   - Treats cell text as data and reports instruction-like text instead of following it.
   - Escapes formulas in the CSV export so Excel won't run them.
@@ -152,3 +161,4 @@ Improvements go through a feedback loop:
 
 1. **The ZIP-level file due to Houston on the 15th:** combine the people count (Link2Feed partners) with the ZIP rows from form reports, once staff say whether Houston wants people or visits.
 2. **Month-over-month checks:** compare each partner with its own previous months, including Link2Feed partners' Sep and Oct visit data.
+3. **Feedback tracking for all three skills:** today only the report review collects staff feedback (`feedback_for_the_tool.md`) and has an exceptions file. The next step is a feedback step in the follow-up and people-by-ZIP skills, one shared log with a `Skill:` tag on each entry, and a CSV register (skill, item, outcome, who decided, change, test).

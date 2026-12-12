@@ -8,6 +8,40 @@ This log records each test or staff feedback round, what it found, and what chan
 
 ---
 
+## 2026-12-12: Eval loop on all three skills against the Track A brief (agent test)
+
+**Found** (one Sonnet subagent per skill: tests, independent recounts, consistency evals, blind tests):
+- All three skills answer their Track A question. Consistency: review 12/12 sessions (about $3.99), follow-up 6/6, people-by-ZIP 6/6, all matching their scripts. Every blind test passed except the 4-digit ZIP below.
+- **Review:** a people-by-ZIP row with ZIP `7731` didn't stop the run. It became a 13th flag (C06, out of area), and the headline changed from 6/6/78 to 6/7/77. CLAUDE.md requires a non-5-digit ZIP to fail loudly. A non-number people count was silently counted as 0.
+- **People by ZIP:** the "Not recorded" row was exempt from complementary hiding. In November it showed `<5` (true value 3), and 1,814 total minus the 1,811 shown in ZIP rows gave it back exactly.
+- **Follow-up:** no regression tests at all.
+- `tests/no_exceptions.csv` was shared by every test run, so two runs at once could crash each other.
+
+**Triage:**
+- ZIP validation: change a check, since it's wrong for everyone.
+- "Not recorded" hiding: change a check. The privacy teammate should confirm the rule.
+- Follow-up tests: change (tests only).
+- Not changed; needs a policy decision:
+  - Link2Feed reports vs Sep/Oct visits: the privacy owner and the Programs Manager.
+  - Whether cancelled distributions lower `reports_due`: the Programs Manager.
+  - People recorded at visits vs household members: the Programs Manager.
+- Open, not done this round:
+  - Follow-up drafts show partner names unescaped and don't warn about instruction-like names.
+  - Draft wording ("was due" or "is due") depends on the run date unless `--today` is given.
+  - One review session in 12 said every check ran, although the calendar check was skipped.
+  - Feedback tracking for the other two skills (future item; team decision on 2026-12-12 not to build it now). An audit found that only this skill collects feedback (`feedback_for_the_tool.md`) and has an exceptions file. The follow-up and people-by-ZIP SKILL.md files have no feedback step, and this log has no skill tag on entries. See README, "What we'd build next".
+
+**Changed:**
+- `check_reports.py`: the review stops with line numbers when a ZIP row's ZIP isn't 5 digits or its people count isn't a whole number of 0 or more. `rules-and-errors.md` (Known limits) says so.
+- `count_people.py`: a lone hidden "Not recorded" cell now hides the next smallest ZIP too. November now hides Richards (77873) with "Not recorded". The November totals are unchanged.
+- `tests/run_tests.py`:
+  - New section 7 covers the follow-up skill: the 3 missing partners, the P-051 duplicate not counted as missing, the same list as the review, Partly received, an unexpected report, contact columns kept out, formula escaping, a renamed column, and identical runs.
+  - New tests for the ZIP-row validation and the "Not recorded" hiding.
+  - The empty exceptions file now lives in each run's temp folder.
+- The November review output and golden files are unchanged, so no golden update was needed. The SKILL.md files are unchanged, so no new consistency eval was needed.
+
+**Result:** `py tests/run_tests.py`: 112 passed, 0 failed. With `--answer-key`: 114 passed (15/15 caught, 0 false alarms). On the old scripts the new tests fail (3 failures), so they catch both bugs.
+
 ## 2026-12-12: Consistency eval, wording drift (eval run)
 
 **Found** (`tests/eval_consistency.py`, 12 sessions): every run showed the same 12 flags (9 with reports only), in the same order, with the same 3 missing partners. But the wording drifted:

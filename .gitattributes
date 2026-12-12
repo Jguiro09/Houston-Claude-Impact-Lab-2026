@@ -1,2 +1,4 @@
 # Golden test files are compared byte for byte: never convert line endings.
 tests/golden/* -text
+# The plugin zip is a binary file.
+dist/*.zip binary
