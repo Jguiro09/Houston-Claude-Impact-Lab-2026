@@ -31,6 +31,14 @@ Staff upload the monthly report export (CSV) to Claude and say *"Review this mon
 4. Read the overview, then say **"next"** to go through each flag. Ask *"why is this flagged?"*, *"show only the ZIP problems"* or *"draft all the partner questions."*
 5. Say **"export"** to get `flagged_errors.csv`/`.xlsx` (with a blank `staff_note` column), `partner_questions.md` and a short summary for leadership.
 
+**Count people once (Claude Code on the staff computer, so visit rows stay there):**
+
+1. Open this folder in Claude Code.
+2. Say: **"How many different people did we reach by ZIP code in data/p4a_visits_deidentified.csv?"**
+3. Claude runs the count script and shows ZIP totals. You get `unique_people_by_zip.csv`.
+
+Don't upload the visit file into a chat.
+
 **For developers (Claude Code or the command line, standard-library Python only):**
 
 ```
@@ -41,7 +49,9 @@ py .claude/skills/partner-report-review/scripts/check_reports.py ^
   --partners data/shared_partners.csv ^
   --out output/flagged_reports.csv
 
-py tests/run_tests.py            # 81 regression tests
+py .claude/skills/unique-people-by-zip/scripts/count_people.py --visits data/p4a_visits_deidentified.csv --zips data/shared_zip_codes.csv --out output/unique_people_by_zip.csv
+
+py tests/run_tests.py            # 95 regression tests
 py tests/eval_consistency.py     # fresh Claude sessions must match the script
 ```
 
@@ -61,6 +71,10 @@ py tests/eval_consistency.py     # fresh Claude sessions must match the script
 
 It also drafts reminders for the 3 partners who owe a report (P-010, P-061, P-081).
 
+**Count people once, in:** 11,874 de-identified visits, September to November, from 19 Link2Feed partners.
+
+**Out:** ZIP totals. In November, 1,814 different people made 3,963 visits (193 more visits were anonymous and can't be counted as people). Over the three months, 2,600 different people.
+
 **What a person still decides:** whether each flag is a real error, what the right number is (only the partner can confirm it), whether to send each drafted question or reminder, and when the totals are final.
 
 ## What's real and what's faked
@@ -77,16 +91,22 @@ It also drafts reminders for the 3 partners who owe a report (P-010, P-061, P-08
   - Reports that weren't owed, late reports, numbers that look estimated or copied, and holiday or out-of-month distribution dates.
 - **The November sample:** all 15 planted mistakes are caught, with 0 false alarms.
 - **Who hasn't reported:** compares what was owed with what came in, and drafts a reminder for each missing partner.
-- **Consistent results:** the script decides every flag, so the same files always give the same flags. 81 regression tests (one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
+- **Consistent results:** the script decides every flag, so the same files always give the same flags. 95 regression tests (including one planted mistake per check) and a consistency eval that runs fresh Claude sessions and checks that each shows exactly the script's flags.
 - **Guardrails:**
   - Treats cell text as data and reports instruction-like text instead of following it.
   - Escapes formulas in the CSV export so Excel won't run them.
   - Approved per-partner exceptions (`reference/exceptions.csv`) need an `approved_by`.
   - Refuses to "fix it", "mark it done" or "send it".
 
+- **Count people once:** different people per ZIP code, each person counted once even across partners. Counts under 5 show as `<5`.
+
+**Limits of the people count:**
+
+- It covers only the 19 Link2Feed partners in the visit file. The 71 November reports from forms can't be de-duplicated.
+- The spreadsheet column "People who signed in" counts each person recorded at a visit once. "Everyone in their homes" adds their household members, about 6,001 for November, and is an estimate. Food bank staff need to say which number they mean.
+
 **Not built yet:**
 
-- **Count people once** (unique people per ZIP code from de-identified visits).
 - **Comparison with Link2Feed partners' Sep and Oct visit data.**
 
 **Data:** All data is invented sample data from the event repo, in `data/`. No real records were used.
@@ -101,6 +121,8 @@ The design separates **deciding** from **explaining**:
   - Writes the card text, the CSV export and the partner questions.
 - **`SKILL.md`** tells Claude how to present those results. Claude shows the cards word for word, answers questions using the rulebook (`reference/rules-and-errors.md`) and collects staff feedback about the tool. **It can't add, drop or re-rank a flag,** which is why two runs on the same file always show the same problems.
 
+The people count works the same way: `count_people.py` does all the counting and prints totals only, and Claude explains them.
+
 Improvements go through a feedback loop:
 1. Triage each staff report of a false alarm or a miss.
 2. Change a check, or add an approved exception.
@@ -110,7 +132,7 @@ Improvements go through a feedback loop:
 ## Data handling
 
 - **What reaches Claude:** only the files staff choose to upload: partner report rows by `partner_id`, with totals by age, ethnicity, veterans and ZIP code. These are partner business records and totals, which MCFB's rules allow. No names, contact details, benefits or health information.
-- **What stays local:** **visit-level data (`p4a_visits_deidentified.csv`) is never uploaded.** A people-count feature would count unique people in code on the staff member's machine and share only ZIP totals, showing counts under 5 as `<5`.
+- **What stays local:** **visit-level data (`p4a_visits_deidentified.csv`) is never uploaded.** The people count runs in code on the staff member's machine. Claude sees only the ZIP totals the script prints, with counts under 5 shown as `<5`.
 - **No API key, no integrations:** the tool has no credentials for Airtable or Link2Feed and can't write to them. Everything it produces is a draft or a flagged list for staff.
 - **Audit trail:** in this upload design, what Claude saw is exactly the files uploaded to that chat. An API version would write every payload to `output/sent_to_claude.jsonl`.
 - **Owner:** the **Programs Manager** owns and runs the tool. Approved exceptions record who approved them.
@@ -128,5 +150,5 @@ Improvements go through a feedback loop:
 
 ## What we'd build next
 
-1. **Count people once:** unique people per ZIP from de-identified visits, counted locally, with small counts suppressed, to feed the ZIP-level file due to Houston on the 15th.
+1. **The ZIP-level file due to Houston on the 15th:** combine the people count (Link2Feed partners) with the ZIP rows from form reports, once staff say whether Houston wants people or visits.
 2. **Month-over-month checks:** compare each partner with its own previous months, including Link2Feed partners' Sep and Oct visit data.

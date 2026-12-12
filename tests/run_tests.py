@@ -1,4 +1,4 @@
-"""Regression tests for the partner-report-review check script.
+"""Regression tests for the partner-report-review check script and the unique-people counter.
 
 Run after any change to the script or its rules:
     python tests/run_tests.py
@@ -11,12 +11,14 @@ Sections:
   3. One planted mistake per check: every check must still fire (so a check can't silently stop working).
   4. Messy inputs: wrong/empty file, mixed months, bad values, formulas, injected text, month wording, exceptions.
   5. Docs in step: every check ID in the script appears in SKILL.md and rules-and-errors.md.
-  6. Optional: score against the event answer key (kept outside this repo).
+  6. Unique people by ZIP: counted once, small counts hidden, no visit-level data in any output.
+  7. Optional: score against the event answer key (kept outside this repo).
 Standard library only. Exit code 0 = all passed.
 """
 import argparse
 import csv
 import filecmp
+import importlib.util
 import json
 import os
 import re
@@ -31,6 +33,8 @@ SCRIPT = os.path.join(SKILL, "scripts", "check_reports.py")
 DATA = os.path.join(ROOT, "data")
 GOLDEN = os.path.join(ROOT, "tests", "golden")
 NO_EXCEPTIONS = os.path.join(ROOT, "tests", "no_exceptions.csv")  # tests ignore the live exceptions file
+COUNTER = os.path.join(ROOT, ".claude", "skills", "unique-people-by-zip", "scripts", "count_people.py")
+VISITS = os.path.join(DATA, "p4a_visits_deidentified.csv")
 F = {k: os.path.join(DATA, v) for k, v in {
     "reports": "p4a_partner_reports_nov.csv", "zip": "p4a_partner_reports_nov_by_zip.csv",
     "expected": "p4a_expected_reports_nov.csv", "partners": "shared_partners.csv"}.items()}
@@ -282,6 +286,73 @@ def docs_in_step():
               f"| {cid} |" in skill and f"| {cid} |" in ref)
 
 
+def count_people(out_dir, visits):
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, "unique_people_by_zip.csv")
+    p = subprocess.run([sys.executable, COUNTER, "--visits", visits, "--out", out], capture_output=True, text=True)
+    try:
+        return p.returncode, json.loads(p.stdout), p.stdout
+    except json.JSONDecodeError:
+        return p.returncode, {"ok": False, "crash": p.stderr[-500:]}, p.stdout
+
+
+def unique_people(tmp):
+    u = os.path.join(tmp, "people")
+    code, s, text = count_people(os.path.join(u, "sample"), VISITS)
+    check("visit sample runs ok", code == 0 and s.get("ok"), s)
+    t = s["totals"]
+    check("Nov: 1,814 different people in 3,963 visits",
+          (t["different_people_month"], t["visits_month"]) == (1814, 3963), t)
+    check("Sep-Nov: 2,600 different people", t["different_people_period"] == 2600, t)
+    with open(VISITS, newline="", encoding="utf-8-sig") as f:
+        visits = list(csv.DictReader(f))
+    with open(s["output"], encoding="utf-8-sig") as f:
+        exported = f.read()
+    secrets = {v[c] for v in visits for c in ("person_key", "visit_id") if v[c]}
+    check("no person key or visit ID in the summary or the spreadsheet",
+          not any(x in text or x in exported for x in secrets))
+
+    header = "visit_id,visit_date,person_key,partner_id,home_zip,household_size,anonymous_visit\n"
+    os.makedirs(u, exist_ok=True)
+
+    def make(name, lines):
+        path = os.path.join(u, name + ".csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(header + "".join(line + "\n" for line in lines))
+        return count_people(os.path.join(u, name), path)
+
+    # KEY0 visits two partners, then moves ZIP; KEY1-KEY5 share a ZIP; KEY6 is alone in another.
+    lines = ["V1,2026-11-01,KEY0,P-1,77301,3,no", "V1,2026-11-01,KEY0,P-1,77301,3,no",
+             "V2,2026-11-08,KEY0,P-2,77302,3,no", "V3,2026-11-09,,P-1,77302,1,yes"]
+    lines += [f"V{10 + i},2026-11-02,KEY{i},P-1,77302,2,no" for i in range(1, 6)]
+    lines += [f"V{20 + i},2026-11-02,BIG{i},P-1,77303,2,no" for i in range(7)]
+    lines += ["V30,2026-11-02,KEY6,P-1,77304,2,no"]
+    code, s, _ = make("small", lines)
+    by_zip = {r["zip"]: r for r in s.get("by_zip", [])}
+    check("small file runs ok", code == 0 and s.get("ok"), s)
+    check("a person at two partners counts once", s["totals"]["different_people_month"] == 14, s["totals"])
+    check("repeated visit row counted once", s["totals"]["visits_month"] == 16, s["totals"])
+    check("a person who moved counts in the latest ZIP only", by_zip["77302"]["people_month"] == 6, by_zip["77302"])
+    check("count under 5 shown as <5", by_zip["77304"]["people_month"] == "<5", by_zip["77304"])
+    check("household estimate hidden with it", by_zip["77304"]["household_members"] == "<5", by_zip["77304"])
+    # Exactly one place under 5: a second one must be hidden too.
+    spec = importlib.util.spec_from_file_location("count_people", COUNTER)
+    counter = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(counter)
+    table = [dict({f: n for f in counter.COUNT_FIELDS}, zip=z, household_members=n * 3)
+             for z, n in (("77301", 40), ("77302", 12), ("77303", 3))]
+    counter.suppress(table)
+    check("a lone hidden count can't be worked out by subtraction",
+          [r["people_month"] for r in table] == [40, "<5", "<5"], table)
+    code, s, text = make("bad", ["V1,notadate,SECRETKEY,P-1,7730,0,no"])
+    check("bad row -> needs user, names line and columns",
+          code == 2 and "line 2" in s.get("error", "") and "home_zip" in s.get("error", ""), s)
+    check("error message doesn't quote visit data", "SECRETKEY" not in text and "7730" not in s.get("error", ""), text)
+    code, s, _ = count_people(os.path.join(u, "wrong"), F["reports"])
+    check("wrong file -> needs user", code == 2 and "Missing columns" in s.get("error", ""), s)
+
+
 def answer_key(tmp, path):
     _, s = run(os.path.join(tmp, "ak"))
     key = rows(path)
@@ -310,8 +381,9 @@ def main():
         section("3. One planted mistake per check", planted, tmp)
         section("4. Messy inputs", messy, tmp)
         section("5. Docs in step with the script", docs_in_step)
+        section("6. Unique people by ZIP", unique_people, tmp)
         if a.answer_key:
-            section("6. Answer key", answer_key, tmp, a.answer_key)
+            section("7. Answer key", answer_key, tmp, a.answer_key)
     finally:
         os.remove(NO_EXCEPTIONS)
         shutil.rmtree(tmp, ignore_errors=True)

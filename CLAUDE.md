@@ -146,6 +146,7 @@ There's no app, no API key and nothing to install. The full spec is in `docs/rep
   - `.claude/skills/partner-report-review/SKILL.md`: the instructions Claude follows.
   - `.claude/skills/partner-report-review/scripts/check_reports.py`: the code checks (C01–C15).
   - `.claude/skills/partner-report-review/reference/`: `rules-and-errors.md` (the rulebook), `feedback-log.md` (every round) and `exceptions.csv` (approved per-partner exceptions).
+  - `.claude/skills/unique-people-by-zip/`: counts different people per ZIP from de-identified visits (`scripts/count_people.py`), locally.
   - `tests/run_tests.py` and `tests/golden/`: the regression tests and the expected November output.
   - `docs/`: specs.
   - `output/`: generated files (git-ignored).
@@ -182,7 +183,7 @@ The team improves the skill in rounds. Every change goes through the same loop:
 
 **Staff feedback** from real reviews arrives as `feedback_for_the_tool.md` in the export. It goes through the same loop.
 
-**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs. 81 tests, 83 with `--answer-key`. Every check has a planted mistake, so a check that stops working fails the tests.
+**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs. 95 tests, 97 with `--answer-key`. Every check has a planted mistake, so a check that stops working fails the tests.
 
 ## Team
 
