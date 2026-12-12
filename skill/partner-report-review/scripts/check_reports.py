@@ -51,7 +51,7 @@ SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 OUTPUT_COLUMNS = [
     "report_id", "partner_id", "report_kind", "source_line", "verdict", "severity",
     "checks_failed", "numbers", "reason", "suggested_fix",
-    "question_for_partner", "reviewed_by", "staff_decision",
+    "question_for_partner", "reviewed_by", "staff_decision", "staff_corrected_value", "staff_note",
 ]
 NUMBER_RE = re.compile(r"^\d+(\.\d+)?$")
 DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y")
@@ -245,7 +245,7 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                     if all(v is not None for v in other) and sum(other) == ind:
                         other_name = "ethnicity groups" if cid == "C02" else "age groups"
                         fix = (f"total people ({fmt(ind)}) matches the {other_name}, so one of the {name} is likely off by "
-                               f"{fmt(abs(total - ind))} - ask the partner which one")
+                               f"{fmt(abs(total - ind))} - a guess, ask the partner which one")
                     if swapped and total == hh:
                         how_off = "they match the households number instead (see C01)"
                     elif total:
@@ -253,9 +253,12 @@ def run_checks(reports, by_zip, expected, partners, due_date):
                             if ind == total * k:
                                 fix = f"possibly {fmt(total)} people ({'extra zero' if k == 10 else 'extra zeros'}?) - a guess, confirm with partner"
                                 how_off = f"total people is exactly {k}x the {name}"
+                    question = (f"Your November report shows {fmt(ind)} people served. Did you mean {fmt(total)}?"
+                                if "extra zero" in fix else
+                                f"Your {name} add up to {fmt(total)} but total people is {fmt(ind)}. Which number is right?")
                     flags.append((cid, sev, f"{parts}; sum={fmt(total)}; individuals={fmt(ind)}",
                                   f"The {name} add up to {fmt(total)}, but total people is {fmt(ind)} ({how_off}).",
-                                  fix, f"Your {name} add up to {fmt(total)} but total people is {fmt(ind)}. Which number is right?"))
+                                  fix, question))
 
         # C04 veterans > adults
         vet = num["veterans"]
@@ -338,6 +341,7 @@ def run_checks(reports, by_zip, expected, partners, due_date):
         ids_seen[rid].append(len(results))
         results.append({"report_id": rid, "partner_id": pid, "report_kind": kind, "line": line,
                         "month": (r.get("reporting_month") or "").strip(),
+                        "submitted": parse_date(r.get("submitted_on")) or dt.date.max,
                         "date": (r.get("date_of_distribution") or "").strip(),
                         "numbers": tuple(num[c] for c in REQUIRED_NUMBERS), "flags": flags})
 
@@ -362,10 +366,12 @@ def run_checks(reports, by_zip, expected, partners, due_date):
             same = [results[j] for j in idxs if j != i and results[j]["numbers"] == x["numbers"]]
             diff = [results[j] for j in idxs if j != i and results[j]["numbers"] != x["numbers"]]
             if same:
-                others = ", ".join(o["report_id"] for o in same)
-                x["flags"].append(("C10", "medium", f"identical_numbers_to={others}",
-                                   f"Same partner, month and numbers as {others}. Looks like it was submitted twice; keep one.",
-                                   "keep one copy, count it once", ""))
+                # Keep the earliest copy; flag the later one(s) as the probable duplicate.
+                first = min([x] + same, key=lambda o: (o["submitted"], o["line"]))
+                if first is not x:
+                    x["flags"].append(("C10", "medium", f"identical_numbers_to={first['report_id']}",
+                                       f"Same partner, month and numbers as {first['report_id']}, sent earlier. Looks like it was submitted twice.",
+                                       f"probably a duplicate of {first['report_id']}: keep {first['report_id']}, don't count {x['report_id']} - a guess, confirm", ""))
             if diff and x["date"]:
                 others = ", ".join(o["report_id"] for o in diff)
                 x["flags"].append(("C10", "high", f"same_distribution_as={others}; different numbers",
@@ -407,6 +413,20 @@ def to_row(x):
     verdict = {3: "likely error", 2: "worth a look"}.get(top, "looks fine")
     severity = {3: "high", 2: "medium", 1: "info", 0: ""}[top]
     ordered = sorted(flags, key=lambda f: -SEVERITY_RANK[f[1]])
+    # One root cause (extra zeros, swapped totals) explains several checks: lead with it, one question.
+    primary = next((f for f in ordered if ("extra zero" in f[4] or "swapped" in f[4]) and f[0] in ("C01", "C02", "C03")), None)
+    if primary:
+        explained = [f for f in ordered if f[0] in ("C01", "C02", "C03", "C05", "C07") and f is not primary]
+        rest = [f for f in ordered if f is not primary and f not in explained]
+        also = sorted({f[0] for f in explained})
+        reason = primary[3] + (f" This one problem also explains {', '.join(also)}." if also else "")
+        reason = " ".join([reason] + [f[3] for f in rest])
+        fix = primary[4]
+        question = primary[5]
+    else:
+        reason = " ".join(dict.fromkeys(f[3] for f in ordered))
+        fix = " ".join(dict.fromkeys(f[4] for f in ordered if f[4]))
+        question = " ".join(dict.fromkeys(f[5] for f in ordered if f[5]))
     return {
         "report_id": x["report_id"],
         "partner_id": x["partner_id"],
@@ -416,11 +436,13 @@ def to_row(x):
         "severity": severity,
         "checks_failed": ", ".join(dict.fromkeys(f[0] for f in ordered)),
         "numbers": " | ".join(f"{f[0]}: {f[2]}" for f in ordered),
-        "reason": " ".join(dict.fromkeys(f[3] for f in ordered)),
-        "suggested_fix": " ".join(dict.fromkeys(f[4] for f in ordered if f[4])),
-        "question_for_partner": " ".join(dict.fromkeys(f[5] for f in ordered if f[5])),
+        "reason": reason,
+        "suggested_fix": fix,
+        "question_for_partner": question,
         "reviewed_by": "code",
         "staff_decision": "",
+        "staff_corrected_value": "",
+        "staff_note": "",
     }
 
 
@@ -516,6 +538,8 @@ def main():
         "worth_a_look": counts["worth a look"],
         "looks_fine": counts["looks fine"],
         "missing_reports": missing,
+        "late_only": [r["report_id"] for r in rows if r["checks_failed"] == "C12"],
+        "late_and_flagged": [r["report_id"] for r in rows if "C12" in r["checks_failed"] and r["checks_failed"] != "C12"],
         "could_not_read": unreadable,
         "warnings": warnings,
         "output": os.path.abspath(a.out),

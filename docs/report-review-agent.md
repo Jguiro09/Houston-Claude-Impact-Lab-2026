@@ -10,7 +10,14 @@ There is no app, no API key and nothing to install. Programs staff already have 
 2. They open Claude and upload the CSV. The by-ZIP file, expected-reports list and partner list are optional uploads.
 3. They type: *"Review this month's partner reports."*
 4. The **partner-report-review skill** (`skill/partner-report-review/`) runs the check script on the file, then Claude adds its judgment.
-5. Claude returns `flagged_reports.xlsx` and a short summary. The Programs Manager decides each flagged row.
+5. **Claude shows the flags in the chat:** first an overview table, then one card per flagged report. Each card has what's wrong, the numbers, a guessed fix and a draft message to the partner.
+6. **The Programs Manager decides each card in the chat:** contact the partner, give the right number, it's fine, or skip. They can also ask questions ("why?", "show only the ZIP problems", "draft all the partner messages").
+7. **When they say "export"**, Claude makes these:
+   - `reviewed_reports.xlsx`, with their decisions filled in.
+   - `partner_messages.md`, with the message drafts.
+   - A summary for leadership.
+
+Claude records only what the staff member says. It never decides a flag itself and never sends anything.
 
 If their Claude accounts don't support Skills, the fallback is a **Claude Project** with `SKILL.md` saved as its instructions and the script attached.
 
@@ -30,8 +37,11 @@ The agent **reviews and explains. It never changes a report.** A staff member ma
   - Expected reports: optional.
   - Partner list: optional.
 - **What comes out:**
-  - `flagged_reports.xlsx`: one row per report.
-  - A summary in the chat.
+  - In the chat: an overview, then one card per flag for the staff member to decide.
+  - At export:
+    - `reviewed_reports.xlsx`, with staff decisions.
+    - `partner_messages.md`.
+    - A summary for leadership.
 
 ## How a review runs
 
@@ -91,7 +101,7 @@ For each report with a problem, the agent:
    - **Which group is off:** when the ethnicity groups confirm the total, the problem is in the age groups.
 5. **Writes the question to ask the partner:** one short, friendly sentence staff can paste into a text or email.
 6. **Lists every problem.** A report with three problems gets all three. The severity is the highest of them.
-7. **Leaves `staff_decision` blank.** Staff fill in `confirmed`, `corrected`, `partner contacted` or `ok as is`.
+7. **Leaves `staff_decision` for staff.** It is filled in only from what the staff member answers in the chat: `contact partner`, `corrected` (their number goes in `staff_corrected_value`), or `ok as is`.
 
 ## When the agent itself hits a problem
 
@@ -147,18 +157,27 @@ For each report with a problem, the agent:
 
 **The check script alone, before Claude's review, gave these results on the 90 reports:**
 - 6 likely errors
-- 6 worth a look
-- 78 look fine
+- 5 worth a look
+- 79 look fine
 - 3 partners that owed a report and sent none: P-010, P-061 and P-081
 
-**It suggested fixes for 10 reports:**
+**It suggested fixes for 9 reports:**
 - 2 with extra zeros
 - 2 with swapped totals
 - 2 with a ZIP code entered twice
 - 2 where the age groups are off
-- 1 pair (2 reports) submitted twice, where one copy should be kept
+- 1 report submitted twice: the later copy is marked, and the earlier one is kept
 
 **A blind test by a separate agent confirmed every code flag by hand, with no false alarms.** It also broke the script in 13 ways: bad month formats, an old Excel encoding, "nan" values, zero households, duplicate IDs, mixed months and more. All of those are now fixed and retested.
+
+**A chat test played a full conversation:** a busy staff member going card by card, giving corrections, asking "why?", marking late reports fine in bulk, asking Claude to fix Airtable, skipping a card, and exporting. It found 16 gaps. The fixes:
+- Bulk actions never close a real error.
+- A duplicate pair is one card.
+- Two-field corrections are supported.
+- "How many did we serve?" comes with caveats.
+- Claude declines to edit Airtable or send messages.
+- Export works with cards still open.
+- The leadership summary says "drafts, not sent" and "visits, not different people".
 
 ## Testing
 
