@@ -1,6 +1,5 @@
 # Partner Report Review
 
-**Team:** [TEAM NAME]
 **Problem:** Sensitive records (Track A: monthly partner reports)
 **Built at:** Houston Claude Code Impact Lab, December 12, 2026
 
@@ -131,9 +130,3 @@ Improvements go through a feedback loop:
 
 1. **Count people once:** unique people per ZIP from de-identified visits, counted locally, with small counts suppressed, to feed the ZIP-level file due to Houston on the 15th.
 2. **Month-over-month checks:** compare each partner with its own previous months, including Link2Feed partners' Sep and Oct visit data.
-
-## Team
-
-- [Name], [what you did]
-- [Name], [what you did]
-- [Name], [what you did]
