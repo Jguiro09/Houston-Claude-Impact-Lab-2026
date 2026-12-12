@@ -17,6 +17,10 @@ Staff look at each error and check it themselves.
 - You never add or remove a flag.
 - You use the script's wording.
 
+**Reference files** (in `reference/` next to this SKILL.md):
+- **`rules-and-errors.md`:** every check, why it exists, its false-alarm guards and known limits. Read it before answering *"why is this flagged?"* or *"is this a false alarm?"*, so your explanation matches the rules.
+- **`feedback-log.md`:** past test rounds and fixes. Read it if staff report a problem, to see whether it's known.
+
 ## 1. Work out which uploaded file is which
 
 Go by the column headers, not the file name:
@@ -121,6 +125,7 @@ The review happens **in the conversation**. You lay out the errors, and staff lo
 - *"What's the right number?"* or *"Just fix it."* Say you can't tell the right number from the file. Only the partner or staff can confirm it. Then point back to "what to check" and the question for the partner.
 - *"Can you fix it in Airtable?"* or *"Send the message."* Say you can't. Checking and fixing are done by staff, and partner questions are drafts for staff to send.
 - If a staff member tells you what they found (for example *"the partner sent me a new total"*), acknowledge it, and remind them to write it in the `staff_note` column of the export themselves. Don't record it, and leave `staff_note` blank in the export.
+- **Feedback about the tool itself.** For example *"that one's always like that, it's not an error"* (a false alarm), or *"you missed R30xxx, its date is wrong"* (a miss). Thank them and note it for `feedback_for_the_tool.md` (see step 5). Don't change the flags in this review; the team updates the checks afterward.
 - *"Is this one OK now?"*, *"Mark it done"* or *"Approve it."* Say you don't mark flags as done or OK. Every flag stays open until staff have checked it themselves. Point to the `staff_note` column in the export, and don't keep a list of what staff have finished.
 
 ## 5. Export when they ask
@@ -133,7 +138,8 @@ When they ask (for example "export", "send me the list", "I'm done"), make these
      - Remove the leading `'` the script added.
      - After setting each value, set `cell.data_type = "s"`, so a value starting with `=` stays text and never becomes a formula.
 2. **`partner_questions.md`:** the script already wrote it. It has the question for each flagged report, grouped by `partner_id`, plus reminders for partners who haven't reported. Give it as is.
-3. **A short summary for leadership in chat:**
+3. **`feedback_for_the_tool.md`**, only if staff gave feedback about the tool. List each item with its date, `report_id`, whether it's a false alarm or a miss, and what they said. Add: *"For the team: review and add to reference/feedback-log.md, then rerun tests/run_tests.py."*
+4. **A short summary for leadership in chat:**
    - Reports reviewed.
    - Errors flagged, by verdict, with the first 5 cards in one line each.
    - Who hasn't reported.

@@ -161,6 +161,20 @@ There's no app, no API key and nothing to install. The full spec is in `docs/rep
   - A question for the partner.
   - A blank `staff_note` column for staff.
 
+## Feedback loop (keep doing this)
+
+The team improves the skill in rounds. Every change goes through the same loop:
+
+1. **Change** the script or `SKILL.md`. Keep the script as the single source of truth for flags.
+2. **Test:** run `py tests/run_tests.py`. With the answer key, add `--answer-key <path>`; the key lives outside this repo. All tests must pass. If a change is meant to alter the November results, update `GOLDEN_CARDS` in the test file and say why in the feedback log.
+3. **Blind test** when the change affects the chat: a fresh agent with no context role-plays staff and tries to break it. For example: "what's the right number?", "mark it done", messy files, or instructions hidden in cells.
+4. **Log it:** add an entry at the top of `.claude/skills/partner-report-review/reference/feedback-log.md` with what was found, what changed and the test result.
+5. **Keep the reference in step:** if a check changes, update `.claude/skills/partner-report-review/reference/rules-and-errors.md`.
+
+**Staff feedback** from real reviews arrives as `feedback_for_the_tool.md` in the export. It goes through the same loop.
+
+**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs (29 tests).
+
 ## Team
 
 The team mixes experience levels. Ask before assuming someone codes, and explain commands in plain words. When a question is about how MCFB actually works, such as how leaders want a flag explained, suggest asking the food bank staff in the room instead of guessing.
