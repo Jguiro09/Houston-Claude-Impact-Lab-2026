@@ -1,0 +1,66 @@
+{
+  "likely_error": 6,
+  "worth_a_look": 6,
+  "looks_fine": 78,
+  "cards": 12,
+  "missing_reports": [
+    {
+      "partner_id": "P-010",
+      "report_kind": "Pantry",
+      "reports_due": 1,
+      "reports_received": 0
+    },
+    {
+      "partner_id": "P-061",
+      "report_kind": "School",
+      "reports_due": 1,
+      "reports_received": 0
+    },
+    {
+      "partner_id": "P-081",
+      "report_kind": "Pantry",
+      "reports_due": 1,
+      "reports_received": 0
+    }
+  ],
+  "late_only": [
+    "R30102",
+    "R30106",
+    "R30107",
+    "R30114",
+    "R30118",
+    "R30121",
+    "R30126",
+    "R30127",
+    "R30128",
+    "R30132",
+    "R30134",
+    "R30137",
+    "R30140",
+    "R30142",
+    "R30143",
+    "R30146",
+    "R30149",
+    "R30153",
+    "R30154",
+    "R30159",
+    "R30163",
+    "R30164",
+    "R30166",
+    "R30169",
+    "R30170",
+    "R30173",
+    "R30175",
+    "R30177",
+    "R30179",
+    "R30183"
+  ],
+  "late_and_flagged": [
+    "R30129",
+    "R30160",
+    "R30151",
+    "R30155",
+    "R30158",
+    "R30184"
+  ]
+}

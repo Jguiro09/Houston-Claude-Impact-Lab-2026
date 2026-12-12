@@ -1,18 +1,20 @@
-"""Code checks (C01-C12) for MCFB monthly partner reports.
+"""Code checks (C01-C15) for MCFB monthly partner reports.
 
 Reads the monthly report export (CSV, or XLSX if openpyxl is installed) plus
 optional supporting files, runs exact arithmetic checks, and writes one row
 per report with a verdict, the numbers behind each flag and a plain template
 reason. It also lists partners that owed a report but sent none.
 
-It never changes a report value. Claude adds judgment on top (C13, C14,
+It never changes a report value. Every flag is a fixed rule here (C01-C15), so the
+same files always give the same result; Claude only explains the flags (
 better wording, questions for partners); staff make every decision.
 
 Usage:
   python check_reports.py --reports partner_reports_nov.csv \
       [--by-zip partner_reports_nov_by_zip.csv] \
       [--expected expected_reports_nov.csv] \
-      [--partners shared_partners.csv] \
+      [--partners shared_partners.csv] [--calendar distribution_calendar.csv] \
+      [--exceptions reference/exceptions.csv] \
       [--month 2026-11] [--due-date 2026-12-03] [--out flagged_reports.csv]
 
 Exit codes: 0 ok, 2 needs the user (wrong/missing/empty file, mixed months,
@@ -46,11 +48,12 @@ AGE_COLS = ["age_0_17", "age_18_64", "age_65_plus"]
 ETH_COLS = ["eth_black", "eth_hispanic", "eth_white", "eth_asian", "eth_other"]
 WEEKS_PER_MONTH = 4.33
 SIZE_LOW, SIZE_HIGH = 0.4, 2.5
+VETERAN_SHARE_MAX = 0.25  # November sample max is 8%
 
 SEVERITY_RANK = {"high": 3, "medium": 2, "low": 1}
 OUTPUT_COLUMNS = [
     "report_id", "partner_id", "report_kind", "source_line", "verdict", "severity",
-    "checks_failed", "numbers", "reason", "possible_cause", "what_to_check",
+    "checks_failed", "numbers", "numbers_card", "reason", "possible_cause", "what_to_check",
     "late", "question_for_partner", "staff_note",
 ]
 # What staff should look at for each check (plain language).
@@ -203,9 +206,9 @@ def norm(s):
 # ---------- checks ----------
 
 def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None):
+    warnings = []
     results = []
     unreadable = []
-    warnings = []
     calendar, calendar_dates = None, []
     if calendar_rows is not None:
         calendar = defaultdict(set)
@@ -232,6 +235,11 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
         if hh and base and not problem:
             ratios_by_kind[norm(r.get("report_kind"))].append(hh / base)
     kind_median = {k: statistics.median(v) for k, v in ratios_by_kind.items() if len(v) >= 3}
+    if partners is not None:
+        kinds = {norm(r.get("report_kind")) for r in reports} - {""}
+        thin = sorted(k for k in kinds if k not in kind_median)
+        if thin:
+            warnings.append(f"Size check (C07) skipped for {', '.join(thin)} reports: fewer than 3 with a known site size to compare.")
 
     ids_seen = defaultdict(list)
     for r in reports:
@@ -242,6 +250,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
             unreadable.append({"line": line, "why": "no report_id or partner_id"})
             continue
         kind = (r.get("report_kind") or "").strip()
+        mlabel = month_label(r.get("reporting_month"))
         kind_problem = None
         if not re.match(r"^[A-Za-z][A-Za-z /&-]{0,40}$", kind):
             kind_problem = kind
@@ -273,14 +282,14 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
             text = "; ".join(parts)
             flags.append(("C08", "medium", "; ".join(f"{lab}: {sh}" for _, lab, sh in field_problems),
                           text[0].upper() + text[1:] + ".", "",
-                          f"Your November report is missing or unclear for {and_join(labels)}. Could you send those numbers?"))
+                          f"Your {mlabel} report is missing or unclear for {and_join(labels)}. Could you send those numbers?"))
         hh, ind = num["total_households"], num["total_individuals"]
 
         # Zeros: nothing served, or people without households.
         if hh == 0 and ind == 0:
             flags.append(("C08", "medium", "total_households=0; total_individuals=0",
                           "The report says no households and no people were served.", "",
-                          "Your November report shows zero people served. Did you distribute food in November?"))
+                          f"Your {mlabel} report shows zero people served. Did you distribute food in {mlabel}?"))
         elif hh == 0 and ind:
             flags.append(("C01", "high", f"households=0; individuals={fmt(ind)}",
                           f"Households is 0 but people is {fmt(ind)}. People can't be served without a household.",
@@ -323,8 +332,12 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                             if ind == total * k:
                                 cause = f"Total people is far larger than every breakdown: possibly {'an extra zero' if k == 10 else 'extra zeros'} in the total."
                                 how_off = None
-                    question = (f"Your November report shows {fmt(ind)} people served, but your breakdowns add up to {fmt(total)}. Can you check the total?"
-                                if "extra zero" in cause else
+                    if (not cause and not swapped and all(v is not None for v in other)
+                            and sum(other) == total):
+                        cause = "Every breakdown agrees with the others; the total may be mistyped."
+                        how_off = None
+                    question = (f"Your {mlabel} report shows {fmt(ind)} people served, but your breakdowns add up to {fmt(total)}. Can you check the total?"
+                                if ("extra zero" in cause or "mistyped" in cause) else
                                 f"Your {name} add up to {fmt(total)} but total people is {fmt(ind)}. Can you check these numbers?")
                     flags.append((cid, sev, f"{parts}; sum={fmt(total)}; individuals={fmt(ind)}",
                                   (f"Total people is {fmt(ind)}, but the {name} add up to {fmt(total)}." if how_off is None else
@@ -339,9 +352,20 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                 flags.append(("C04", "high", f"veterans={fmt(vet)}; adults={fmt(adults)}",
                               f"More veterans ({fmt(vet)}) than adults ({fmt(adults)}).", "",
                               f"Your report shows {fmt(vet)} veterans but {fmt(adults)} adults. Could the veterans number be mistyped?"))
+            elif adults and vet / adults > VETERAN_SHARE_MAX:
+                flags.append(("C04", "medium", f"veterans={fmt(vet)}; adults={fmt(adults)}; share={vet / adults:.0%}",
+                              f"{fmt(vet)} of {fmt(adults)} adults ({vet / adults:.0%}) are reported as veterans, far above what partners usually report.",
+                              "The veterans number may be mistyped.",
+                              f"Your {mlabel} report shows {fmt(vet)} veterans out of {fmt(adults)} adults. Can you check the veterans number?"))
 
         # C05 / C06 ZIP rows (form reports only; Link2Feed reports carry no ZIP rows)
         zrows = zip_rows.get(rid, [])
+        source = norm(r.get("source"))
+        if by_zip is not None and not zrows and source and "link2feed" not in source:
+            flags.append(("C05", "medium", "no ZIP rows for this report",
+                          "This report came through the form but has no people-by-ZIP rows.",
+                          "The ZIP section may have been skipped.",
+                          f"Your {mlabel} report doesn't list people by ZIP code. Could you send that breakdown?"))
         if by_zip is not None and zrows:
             zsum, bad, parsed = 0, [], []
             for z in zrows:
@@ -379,10 +403,10 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                     if SIZE_LOW <= (hh_for_size / k) / expected_hh <= SIZE_HIGH:
                         cause = f"Households may have {'an extra zero' if k == 10 else 'extra zeros'}."
                         break
-                flags.append(("C07", "high",
+                flags.append(("C07", "medium",
                               f"households={fmt(hh_for_size)}; estimate_for_this_site~{fmt(round(expected_hh))} (families_per_week x 4.33 x typical ratio for {kind})",
                               f"Households ({fmt(hh_for_size)}) is about {rel:.1f}x what we'd expect for this site (~{fmt(round(expected_hh))}, estimated from its weekly families).",
-                              cause, f"Your November report shows {fmt(hh_for_size)} households, which is {'well above' if rel > 1 else 'well below'} what we'd expect for your site. Is that right?"))
+                              cause, f"Your {mlabel} report shows {fmt(hh_for_size)} households, which is {'well above' if rel > 1 else 'well below'} what we'd expect for your site. Is that right?"))
         if hh and ind and not swapped and ind / hh > 8:
             flags.append(("C07", "high", f"individuals={fmt(ind)}; households={fmt(hh)}; people_per_household={ind / hh:.1f}",
                           f"{ind / hh:.1f} people per household is far higher than normal. One of the two totals is probably mistyped.",
@@ -395,13 +419,14 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
         # Only when the partner type is known and isn't one where households == people is normal practice
         # (shelters/residential programs count each resident; senior sites are mostly single-person households).
         normal_here = any(w in ptype.lower() for w in ("shelter", "residential", "senior"))
-        if hh and ind and hh == ind and kids and ind >= 20 and not has_count_problem and ptype and not normal_here:
+        totals_broken = any(f[0] in ("C01", "C02", "C03") for f in flags)  # a size flag here has the same root cause
+        if hh and ind and hh == ind and kids and ind >= 20 and not totals_broken and ptype and not normal_here:
             note = ""
             flags.append(("C13", "medium", f"households={fmt(hh)}; individuals={fmt(ind)}; age_0_17={fmt(kids)}",
                           f"Households equals total people ({fmt(ind)}), yet {fmt(kids)} children are reported. "
                           f"Children usually live in a household with an adult." + note,
                           "Households may have been filled in with the people count.",
-                          f"Your November report shows {fmt(hh)} households and {fmt(ind)} people, including {fmt(kids)} children. "
+                          f"Your {mlabel} report shows {fmt(hh)} households and {fmt(ind)} people, including {fmt(kids)} children. "
                           f"Can you check the households number?"))
         counts_all = [num[c] for c in REQUIRED_NUMBERS]
         nonzero = [v for v in counts_all if v]
@@ -409,7 +434,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
             flags.append(("C13", "medium", "every count is a multiple of 10",
                           "Every number on this report is a round number, which is unusual for real counts.",
                           "The numbers may have been estimated rather than counted.",
-                          "Your November numbers are all round numbers. Were these counted or estimated?"))
+                          f"Your {mlabel} numbers are all round numbers. Were these counted or estimated?"))
         if ind and not has_count_problem and seniors is not None and kids is not None:
             if "school" in (kind + " " + ptype).lower() and seniors / ind > 0.5:
                 flags.append(("C14", "medium", f"age_65_plus={fmt(seniors)}; individuals={fmt(ind)}",
@@ -429,7 +454,8 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
             month = (r.get("reporting_month") or "").strip()
             if dd is None:
                 flags.append(("C08", "medium", f"distribution date: {ddate_raw}",
-                              f"Distribution date {ddate_raw!r} isn't a date we can read.", "", ""))
+                              f"Distribution date {ddate_raw!r} isn't a date we can read.", "",
+                              "We couldn't read the distribution date on your report. What date was the distribution?"))
             else:
                 holiday = us_holidays(dd.year).get(dd)
                 sched = calendar.get(pid) if calendar is not None else None
@@ -467,7 +493,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
             d = parse_date(sub)
             if d is None:
                 flags.append(("C08", "medium", f"submitted_on={sub!r} (line {line})",
-                              f"Submitted date {sub!r} isn't a date we can read.", "", ""))
+                              f"Submitted date {sub!r} isn't a date we can read.", "", ""))  # internal field: no partner question
             elif d > due_date:
                 flags.append(("C12", "low", f"submitted_on={d.isoformat()}; due={due_date.isoformat()}",
                               f"Submitted {(d - due_date).days} day{'s' if (d - due_date).days != 1 else ''} after the due date.", "", ""))
@@ -507,7 +533,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                     x["flags"].append(("C10", "medium", f"identical_numbers_to={first['report_id']}",
                                        f"Same partner, month and numbers as {first['report_id']}, sent earlier. Looks like it was submitted twice.",
                                        f"Looks like a second copy of {first['report_id']} (identical numbers, sent later).",
-                                       "We received two identical November reports from you. Was that one distribution reported twice, or were they two separate distributions?"))
+                                       f"We received two identical {month_label(x['month'])} reports from you. Was that one distribution reported twice, or were they two separate distributions?"))
             if diff and x["date"]:
                 others = ", ".join(o["report_id"] for o in diff)
                 x["flags"].append(("C10", "high", f"same_distribution_as={others}; different numbers",
@@ -526,7 +552,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                 x["flags"].append(("C13", "medium", f"identical_numbers_to={others}",
                                    f"Every number matches another partner's report: {others}.",
                                    "One report may have been copied from the other.",
-                                   "Your November numbers exactly match another site's report. Can you confirm they're yours?"))
+                                   f"Your {month_label(x['month'])} numbers exactly match another site's report. Can you confirm they're yours?"))
 
     # C11 not owed / more than owed, and missing reports
     missing = []
@@ -549,7 +575,7 @@ def run_checks(reports, by_zip, expected, partners, due_date, calendar_rows=None
                 for i in idxs:
                     results[i]["flags"].append(("C11", "medium", f"reports_due={due}; distinct_reports_received={len(distinct)}",
                                                 f"This partner {why}.", "",
-                                                "We weren't expecting this report from you for November. Can you tell us which distribution it covers?"))
+                                                f"We weren't expecting this report from you for {month_label(results[i]['month'])}. Can you tell us which distribution it covers?"))
         for key, due in sorted(due_by.items()):
             got = len({results[i]["numbers"] for i in received.get(key, [])})
             if due > got:
@@ -572,7 +598,8 @@ def to_row(x):
     flags = [f for f in flags if f[0] != "C12"]
     ordered = sorted(flags, key=lambda f: -SEVERITY_RANK[f[1]])
     # One root cause (extra zeros, swapped totals) explains several checks: lead with it, one question.
-    primary = next((f for f in ordered if ("extra zero" in f[4] or "swapped" in f[4]) and f[0] in ("C01", "C02", "C03")), None)
+    primary = next((f for f in ordered if ("extra zero" in f[4] or "swapped" in f[4] or "total may be mistyped" in f[4])
+                    and f[0] in ("C01", "C02", "C03")), None)
     if primary:
         explained = [f for f in ordered if f[0] in ("C01", "C02", "C03", "C05", "C07") and f is not primary]
         rest = [f for f in ordered if f is not primary and f not in explained]
@@ -583,7 +610,7 @@ def to_row(x):
         cause = primary[4]
         question = primary[5]
         check_ids = [primary[0]] + [f[0] for f in rest]
-        if "extra zero" in primary[4]:
+        if "extra zero" in primary[4] or "total may be mistyped" in primary[4]:
             check_ids = ["TOTAL" if HAVE["zip"] else "TOTAL_NOZIP"] + [f[0] for f in rest]
     else:
         reason = " ".join(dict.fromkeys(f[3] for f in ordered))
@@ -599,6 +626,7 @@ def to_row(x):
         "severity": severity,
         "checks_failed": ", ".join(sorted({f[0] for f in all_flags})),
         "numbers": plain_numbers(ordered),
+        "numbers_card": plain_numbers([primary] if primary else ordered[:1]),
         "late": late_text,
         "reason": reason,
         "possible_cause": cause,
@@ -632,6 +660,52 @@ def plain_numbers(flags):
     return "; ".join(dict.fromkeys(parts))
 
 
+SUSPICIOUS_RE = re.compile(r"(?i)\b(ignore (all |any )?(previous|prior|above)|instructions?\b|disregard|system prompt|"
+                           r"mark (every|all)|approve (every|all)|you are (now )?an?)\b")
+
+
+def find_suspicious(reports):
+    """Cells whose text reads like an instruction. Treated as data; reported so staff know."""
+    hits = []
+    for r in reports:
+        for col, val in r.items():
+            if col != "_line" and isinstance(val, str) and SUSPICIOUS_RE.search(val):
+                hits.append({"line": r.get("_line"), "column": col})
+    return hits
+
+
+def load_exceptions(path):
+    """Approved per-partner exceptions: partner_id, check, value (optional), reason, approved_by."""
+    if not path or not os.path.exists(path):
+        return []
+    rows = read_table(path, "Exceptions", ["partner_id", "check", "value", "reason", "approved_by"]) or []
+    return [e for e in rows if (e.get("partner_id") or "").strip() and (e.get("check") or "").strip()
+            and (e.get("approved_by") or "").strip()]
+
+
+def apply_exceptions(results, exceptions):
+    applied = []
+    for x in results:
+        keep = []
+        for f in x["flags"]:
+            match = next((e for e in exceptions
+                          if e["partner_id"].strip() == x["partner_id"] and e["check"].strip().upper() == f[0]
+                          and (not (e.get("value") or "").strip() or e["value"].strip() in f[2])), None)
+            if match:
+                applied.append({"report_id": x["report_id"], "partner_id": x["partner_id"], "check": f[0],
+                                "reason": match.get("reason", ""), "approved_by": match.get("approved_by", "")})
+            else:
+                keep.append(f)
+        x["flags"] = keep
+    return applied
+
+
+def month_label(month):
+    """'2026-11' -> 'November'; anything else -> 'monthly'."""
+    name = month_name((month or "").strip())
+    return name.split()[0] if re.match(r"^\d{4}-\d{1,2}$", (month or "").strip()) else "monthly"
+
+
 def month_name(month):
     m = re.match(r"^(\d{4})-(\d{1,2})$", month or "")
     return dt.date(int(m.group(1)), int(m.group(2)), 1).strftime("%B %Y") if m else (month or "")
@@ -642,7 +716,8 @@ def write_exports(rows, missing, out_dir, month):
     month = month_name(month)
     flagged = [r for r in rows if r["verdict"] != "looks fine"]
     cols = ["#", "report_id", "partner_id", "report_kind", "verdict", "flagged_by", "checks_failed", "whats_wrong",
-            "numbers", "possible_cause", "what_to_check", "late", "question_for_partner", "source_line", "staff_note"]
+            "numbers", "numbers_card", "possible_cause", "what_to_check", "late", "question_for_partner", "source_line",
+            "staff_note"]
     with open(os.path.join(out_dir, "flagged_errors.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -651,7 +726,8 @@ def write_exports(rows, missing, out_dir, month):
             w.writerow({k: excel_safe(v) for k, v in {
                 "#": i, "report_id": r["report_id"], "partner_id": r["partner_id"], "report_kind": r["report_kind"],
                 "verdict": r["verdict"], "flagged_by": "script", "checks_failed": r["checks_failed"],
-                "whats_wrong": r["reason"], "numbers": r["numbers"], "possible_cause": r["possible_cause"],
+                "whats_wrong": r["reason"], "numbers": r["numbers"], "numbers_card": r["numbers_card"],
+                "possible_cause": r["possible_cause"],
                 "what_to_check": r["what_to_check"], "late": r["late"], "question_for_partner": r["question_for_partner"],
                 "source_line": r["source_line"], "staff_note": ""}.items()})
     by_partner = defaultdict(list)
@@ -687,6 +763,8 @@ def main():
     ap.add_argument("--expected")
     ap.add_argument("--partners")
     ap.add_argument("--calendar", help="Distribution calendar export (date, partner_id, cancelled), optional.")
+    ap.add_argument("--exceptions", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reference", "exceptions.csv"),
+                    help="Approved per-partner exceptions (default: reference/exceptions.csv next to the skill).")
     ap.add_argument("--month", help="YYYY-MM. Review only this reporting month (needed if the file mixes months).")
     ap.add_argument("--due-date", help="YYYY-MM-DD. Default: the 3rd of the month after the reporting month.")
     ap.add_argument("--out", default="flagged_reports.csv")
@@ -748,6 +826,12 @@ def main():
             warnings.append(f"Partner IDs not in the partner list (size check skipped for them): {', '.join(unknown)}")
 
     results, unreadable, more_warnings, missing = run_checks(reports, by_zip, expected, partners, due, calendar_rows)
+    try:
+        exceptions = load_exceptions(a.exceptions)
+    except NeedsUser as e:
+        fail(str(e))
+    exceptions_applied = apply_exceptions(results, exceptions)
+    suspicious = find_suspicious(reports)
     warnings += more_warnings
     order = {"likely error": 0, "worth a look": 1, "looks fine": 2}
     rows = sorted((to_row(x) for x in results), key=lambda r: (order[r["verdict"]], r["report_id"]))
@@ -786,6 +870,8 @@ def main():
         "flagged_errors": os.path.join(out_dir, "flagged_errors.csv"),
         "partner_questions": os.path.join(out_dir, "partner_questions.md"),
         "cards": len(flagged_rows),
+        "exceptions_applied": exceptions_applied,
+        "suspicious_text": suspicious,
     }, indent=2))
 
 

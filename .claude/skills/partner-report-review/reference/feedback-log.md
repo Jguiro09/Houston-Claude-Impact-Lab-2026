@@ -4,7 +4,55 @@ This log records each test or staff feedback round, what it found, and what chan
 
 **How to add an entry:** date, source (agent test, staff, answer key), what was found, what changed, and the result of `python tests/run_tests.py` afterward.
 
-**Staff feedback from a review** reaches this log through the export's `feedback_for_the_tool.md`, the false alarms and misses staff mentioned in the chat. Copy those items here, then decide whether a check needs to change.
+**Staff feedback from a review** reaches this log through the export's `feedback_for_the_tool.md`, the false alarms and misses staff mentioned in the chat. Copy those items here, then triage each one (step 0 of the Feedback loop in CLAUDE.md): change a check, add an approved exception, won't change (with reason), or needs a policy decision.
+
+---
+
+## 2026-12-12: Blind test of the feedback loop (agent test)
+
+**Found:**
+- 22 of 25 deliberately broken checks still passed the old tests; they compared only report IDs.
+- Two tests could never fail: formula escaping and injected text.
+- Partner questions said "November" in every month.
+- A real holiday surge got "likely error" (C07 was High).
+- 150 veterans out of 638 adults wasn't flagged.
+- A mistyped total (627 vs 672) got three questions and no cause.
+- A form report with no ZIP rows wasn't flagged.
+- Instruction-like cells were found by hand, not by the script.
+- There was no way to record a partner exception.
+- SKILL.md, CLAUDE.md and this rulebook disagreed with the script in places.
+
+**Changed:**
+- Script:
+  - The month word comes from the file.
+  - C07 size is Medium.
+  - C04 adds a medium flag when veterans are over 25% of adults.
+  - Mistyped total: "Every breakdown agrees with the others; the total may be mistyped", with one question.
+  - C05 flags form reports with no ZIP rows.
+  - New outputs: `suspicious_text`, `numbers_card`, approved exceptions (`reference/exceptions.csv`, needs `approved_by`).
+  - A warning when the C07 size check is skipped for a report kind.
+  - A partner question for an unreadable distribution date.
+- Tests (77; 79 with the answer key):
+  - The golden November output, card text included, is in `tests/golden/`.
+  - One planted mistake per check.
+  - A December file.
+  - Exceptions.
+  - Docs-in-step checks.
+  - Crashes count as failures.
+  - Answer-key false alarms now include missing reports.
+- Docs:
+  - SKILL.md: what to do on "is this a false alarm?", a fixed feedback table, neutral handling of staff "miss" claims.
+  - CLAUDE.md: step 0, triage.
+  - Rulebook and spec fixed.
+
+**Result:**
+- All tests pass.
+- November is unchanged: 12 cards, 15/15, 0 false alarms.
+- Disabling the C04, C09, C12 or formula-escape code now fails the tests.
+
+**Triage of the test's staff feedback:**
+- *"77339 is a neighbor we serve"* (P-055): needs a policy decision by the Programs Manager. If approved, add an exception row.
+- *"You missed R30120's veterans"*: won't change. It reported 12 veterans out of 447 adults (3%), which is normal.
 
 ---
 

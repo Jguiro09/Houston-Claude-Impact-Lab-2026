@@ -132,20 +132,21 @@ Add a short **Data handling** section covering:
 **The design: staff upload, Claude reviews.** Programs staff already have Claude. Here's how it works:
 1. They export the monthly reports from Airtable as CSV.
 2. They upload the CSV to Claude.
-3. The `partner-report-review` skill runs a check script, then Claude adds judgment.
+3. The `partner-report-review` skill runs a check script, and Claude explains each flag in chat.
 
 There's no app, no API key and nothing to install. The full spec is in `docs/report-review-agent.md`.
 
 - **Small and working beats big and unfinished.** Get the report review working from start to finish first, then add the missing-reports list and unique-people counts.
-- **Do the deterministic work in code, and use Claude where judgment helps.**
-  - The script does the arithmetic checks, comparisons and counts, and sets the verdict.
-  - Claude writes plain-language reasons a leader would trust, spots patterns the rules can't, and drafts questions for partners.
-  - Claude can raise a verdict but never lower one.
+- **The script sets every flag and verdict; Claude explains them.**
+  - The script does all checks (C01–C15), counts and wording, so the same files always give the same result.
+  - Claude walks staff through each flag in plain words, answers questions and collects feedback. It never adds, drops or changes a flag.
 - **The script uses only the Python standard library,** so it runs anywhere, including inside Claude. If the Python on Windows says "not found", use `py`.
 - **Layout:**
   - `data/`: copied sample CSVs (invented data only; never the answer keys).
   - `.claude/skills/partner-report-review/SKILL.md`: the instructions Claude follows.
-  - `.claude/skills/partner-report-review/scripts/check_reports.py`: the code checks (C01–C12).
+  - `.claude/skills/partner-report-review/scripts/check_reports.py`: the code checks (C01–C15).
+  - `.claude/skills/partner-report-review/reference/`: `rules-and-errors.md` (the rulebook), `feedback-log.md` (every round) and `exceptions.csv` (approved per-partner exceptions).
+  - `tests/run_tests.py` and `tests/golden/`: the regression tests and the expected November output.
   - `docs/`: specs.
   - `output/`: generated files (git-ignored).
 - **Try the checks locally:**
@@ -165,15 +166,22 @@ There's no app, no API key and nothing to install. The full spec is in `docs/rep
 
 The team improves the skill in rounds. Every change goes through the same loop:
 
+0. **Triage** each item first. Confirm it with Programs staff, then record one outcome in the feedback log:
+   - **Change a check.** It's wrong for everyone.
+   - **Add an exception.** It's one partner's special case: a row in `reference/exceptions.csv`, with `approved_by`.
+   - **Won't change.** Give the reason.
+   - **Needs a policy decision.** Name who decides.
 1. **Change** the script or `SKILL.md`. Keep the script as the single source of truth for flags.
-2. **Test:** run `py tests/run_tests.py`. With the answer key, add `--answer-key <path>`; the key lives outside this repo. All tests must pass. If a change is meant to alter the November results, update `GOLDEN_CARDS` in the test file and say why in the feedback log.
+2. **Test:** run `py tests/run_tests.py`. With the answer key, add `--answer-key <path>`; the key lives outside this repo. All tests must pass.
+   - If a new check is added, plant one mistake for it in the test file's `planted` section.
+   - If a change is meant to alter the November output, run `py tests/run_tests.py --update-golden`, check the diff in `tests/golden/`, and say why in the feedback log.
 3. **Blind test** when the change affects the chat: a fresh agent with no context role-plays staff and tries to break it. For example: "what's the right number?", "mark it done", messy files, or instructions hidden in cells.
 4. **Log it:** add an entry at the top of `.claude/skills/partner-report-review/reference/feedback-log.md` with what was found, what changed and the test result.
 5. **Keep the reference in step:** if a check changes, update `.claude/skills/partner-report-review/reference/rules-and-errors.md`.
 
 **Staff feedback** from real reviews arrives as `feedback_for_the_tool.md` in the export. It goes through the same loop.
 
-**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs (29 tests).
+**Current score** on the November sample: 15 of 15 planted mistakes caught, 0 false alarms, identical output across runs. 77 tests, 79 with `--answer-key`. Every check has a planted mistake, so a check that stops working fails the tests.
 
 ## Team
 

@@ -9,7 +9,7 @@ There is no app, no API key and nothing to install. Programs staff already have 
 1. The Programs Manager exports November's reports from Airtable as **CSV**.
 2. They open Claude and upload the CSV. The by-ZIP file, expected-reports list and partner list are optional uploads.
 3. They type: *"Review this month's partner reports."*
-4. The **partner-report-review skill** (`.claude/skills/partner-report-review/`) runs the check script on the file, then Claude adds its judgment.
+4. The **partner-report-review skill** (`.claude/skills/partner-report-review/`) runs the check script on the file, and Claude explains each flag in chat.
 5. **Claude shows the errors in the chat:** first an overview table, then one card per flagged report. Each card has:
    - What's wrong.
    - The numbers.
@@ -51,12 +51,8 @@ The agent **flags and explains errors. It never fixes them, never suggests a cor
 ## How a review runs
 
 1. **The script checks the file:** right columns, one reporting month, readable rows. If it's the wrong file, the review stops and Claude tells the user which export it needs.
-2. **The script runs the code checks** (C01–C12) on every report. Each check that fails records the numbers behind it. The script sets the verdict and severity.
-3. **Claude adds judgment:**
-   - Rewrites each reason in plain language.
-   - Checks the possible causes.
-   - Polishes the question for the partner.
-   - Looks across all reports for C13 and C14.
+2. **The script runs the code checks** (C01–C15) on every report. Each check that fails records the numbers behind it. The script sets the verdict and severity.
+3. **Claude explains:** it shows each card word for word from the script's output, answers staff questions using `reference/rules-and-errors.md`, and collects feedback about the tool. It never adds, drops or changes a flag.
 4. **Claude returns** the spreadsheet, sorted with likely errors first, plus the summary.
 
 ## What it checks
@@ -128,7 +124,7 @@ For each report with a problem, the agent:
 | More than 30% of reports flagged | Returns results with a warning that a check may be too strict or the export may be wrong. |
 | A cell starts with `=`, `+`, `-`, `@`, a tab or a return | Puts `'` in front so Excel won't run it as a formula. |
 | Claude disagrees with a code flag | The code verdict stands, and Claude explains its view in the reason. |
-| Claude invents a number or check | Not allowed: only C01–C14, and only numbers from the uploaded files. |
+| Claude invents a number or check | Not allowed: only C01–C15, and only numbers from the uploaded files. |
 | The script can't run | Claude says so. It only does the checks itself if it can show the numbers, and marks rows `reviewed_by = claude (no script)`. |
 
 **One bad row never stops the review.** Only a wrong, missing or empty reports file, or mixed months, stops it.
